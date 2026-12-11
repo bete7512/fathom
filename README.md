@@ -126,6 +126,11 @@ launchd agent (macOS) or Task Scheduler entry (Windows) that runs `fathom --scan
 - **Windows:** sizes are estimated from file lengths, so compressed and sparse files may
   show slightly larger than they really are.
 
+## Roadmap
+
+Planned next: finding large files you haven't used in a long time, and a read-only security
+check for suspicious files, processes and startup items. See [PLAN.md](PLAN.md).
+
 ## Building from source
 
 See [BUILDING.md](BUILDING.md) for prerequisites, development and packaging.
