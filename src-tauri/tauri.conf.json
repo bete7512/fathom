@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Fathom",
+  "version": "0.1.0",
+  "identifier": "io.github.fathom.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Fathom — disk usage",
+        "width": 1320,
+        "height": 860,
+        "minWidth": 980,
+        "minHeight": 620
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "category": "Utility",
+    "shortDescription": "Where did the disk space go, and what can be safely reclaimed?",
+    "longDescription": "A read-only disk usage analyzer for Ubuntu that knows what big things are (Docker build cache, old snaps, target/ folders) and says which are safe to remove. It only recommends; it never deletes.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "linux": {
+      "deb": {
+        "depends": ["pkexec"],
+        "files": {
+          "/usr/lib/fathom/fathom-helper": "../target/release/fathom-helper",
+          "/usr/share/polkit-1/actions/io.github.fathom.helper.policy": "../polkit/io.github.fathom.helper.policy"
+        }
+      }
+    }
+  }
+}

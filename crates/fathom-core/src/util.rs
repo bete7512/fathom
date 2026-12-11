@@ -1,0 +1,129 @@
+//! Small helpers: time, paths, running read-only commands, parsing sizes.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub fn now_unix() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+pub fn path_str(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+pub fn home_dir() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+pub fn hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Outcome of running an external, read-only command with fixed arguments.
+pub enum CmdOut {
+    Ok(String),
+    NotInstalled,
+    Failed(String),
+}
+
+/// Run a fixed command (no shell) with a timeout and return its stdout.
+pub fn run(prog: &str, args: &[&str], timeout: Duration) -> CmdOut {
+    let child = Command::new(prog)
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CmdOut::NotInstalled,
+        Err(e) => return CmdOut::Failed(e.to_string()),
+    };
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() > timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return CmdOut::Failed(format!("{prog} timed out"));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return CmdOut::Failed(e.to_string()),
+        }
+    }
+    match child.wait_with_output() {
+        Ok(out) if out.status.success() => CmdOut::Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => CmdOut::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Err(e) => CmdOut::Failed(e.to_string()),
+    }
+}
+
+/// Parse sizes like `1.2G`, `512M`, `3.4 GB`, `100K`, `12B`, `1.5GiB` into bytes.
+pub fn parse_size(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let split = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
+    let (num, unit) = s.split_at(split);
+    let n: f64 = num.parse().ok()?;
+    let unit = unit.trim().trim_end_matches("iB").trim_end_matches('B').to_ascii_uppercase();
+    let mul: f64 = match unit.as_str() {
+        "" => 1.0,
+        "K" => 1024.0,
+        "M" => 1024.0_f64.powi(2),
+        "G" => 1024.0_f64.powi(3),
+        "T" => 1024.0_f64.powi(4),
+        "P" => 1024.0_f64.powi(5),
+        _ => return None,
+    };
+    Some((n * mul) as u64)
+}
+
+pub fn human(bytes: u64) -> String {
+    const U: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let mut v = bytes as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < U.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
+}
+
+pub fn file_mtime(p: &Path) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(p).ok().map(|m| m.mtime())
+}
+
+/// Shell-quote a path for display in a suggested command.
+pub fn shq(s: &str) -> String {
+    if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~+:@".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sizes() {
+        assert_eq!(parse_size("1.5G"), Some(1610612736));
+        assert_eq!(parse_size("512M"), Some(536870912));
+        assert_eq!(parse_size("3 GB"), Some(3221225472));
+        assert_eq!(parse_size("100K"), Some(102400));
+        assert_eq!(parse_size("12B"), Some(12));
+        assert_eq!(parse_size("2GiB"), Some(2147483648));
+        assert_eq!(parse_size("x"), None);
+        assert_eq!(human(15_100_000_000), "15.1 GB");
+        assert_eq!(shq("/a b"), "'/a b'");
+    }
+}

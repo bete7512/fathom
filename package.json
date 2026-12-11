@@ -1,0 +1,29 @@
+{
+  "name": "fathom",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "cargo build --release -p fathom-helper && vite build",
+    "build:web": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "d3-hierarchy": "^3.1.2",
+    "dompurify": "^3",
+    "marked": "^15"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5",
+    "@tauri-apps/cli": "^2",
+    "@tsconfig/svelte": "^5",
+    "@types/d3-hierarchy": "^3",
+    "svelte": "^5",
+    "svelte-check": "^4",
+    "typescript": "^5.6",
+    "vite": "^6"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Read-only by design: core IPC and events only. No shell plugin, no filesystem plugin, no dialog plugin, so the frontend has no way to run commands or write files.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
