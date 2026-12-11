@@ -8,8 +8,19 @@ pub fn now_unix() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// A path as a string, with `/` separators on every OS.
 pub fn path_str(p: &Path) -> String {
-    p.to_string_lossy().into_owned()
+    let s = p.to_string_lossy();
+    if cfg!(windows) {
+        s.replace('\\', "/")
+    } else {
+        s.into_owned()
+    }
+}
+
+/// `/x` or `C:/x`: a real path rather than a label like "/var/lib/docker (images)".
+pub fn is_abs_path(s: &str) -> bool {
+    s.starts_with('/') || crate::platform::drive_dev(s).is_some()
 }
 
 pub fn home_dir() -> PathBuf {
@@ -17,9 +28,7 @@ pub fn home_dir() -> PathBuf {
 }
 
 pub fn hostname() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+    crate::platform::hostname()
 }
 
 /// Outcome of running an external, read-only command with fixed arguments.
@@ -98,14 +107,16 @@ pub fn human(bytes: u64) -> String {
 }
 
 pub fn file_mtime(p: &Path) -> Option<i64> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(p).ok().map(|m| m.mtime())
+    std::fs::symlink_metadata(p).ok().map(|m| crate::platform::mtime(&m))
 }
 
-/// Shell-quote a path for display in a suggested command.
+/// Quote a path for display in a suggested command (POSIX shell, or PowerShell
+/// on Windows; both use single quotes, with different escaping).
 pub fn shq(s: &str) -> String {
     if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~+:@".contains(c)) {
         s.to_string()
+    } else if cfg!(windows) {
+        format!("'{}'", s.replace('\'', "''"))
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
     }

@@ -11,38 +11,106 @@ pub struct CacheDir {
     pub rel: &'static str,
 }
 
-pub const CACHE_DIRS: &[CacheDir] = &[
-    CacheDir { kind: "dev.go.build", label: "Go build cache", rel: ".cache/go-build" },
-    CacheDir { kind: "dev.go.mod", label: "Go module cache", rel: "go/pkg/mod" },
-    CacheDir { kind: "dev.cargo.registry", label: "Cargo registry", rel: ".cargo/registry" },
-    CacheDir { kind: "dev.cargo.git", label: "Cargo git checkouts", rel: ".cargo/git" },
-    CacheDir { kind: "dev.rustup.toolchains", label: "Rust toolchains", rel: ".rustup/toolchains" },
-    CacheDir { kind: "dev.npm", label: "npm cache", rel: ".npm" },
-    CacheDir { kind: "dev.yarn", label: "Yarn cache", rel: ".cache/yarn" },
-    CacheDir { kind: "dev.pnpm", label: "pnpm store", rel: ".local/share/pnpm/store" },
-    CacheDir { kind: "dev.pip", label: "pip cache", rel: ".cache/pip" },
-    CacheDir { kind: "dev.uv", label: "uv cache", rel: ".cache/uv" },
-    CacheDir { kind: "dev.huggingface", label: "Hugging Face cache", rel: ".cache/huggingface" },
-    CacheDir { kind: "dev.ollama", label: "Ollama models", rel: ".ollama/models" },
-    CacheDir { kind: "dev.maven", label: "Maven repository", rel: ".m2/repository" },
-    CacheDir { kind: "dev.gradle", label: "Gradle caches", rel: ".gradle/caches" },
-    CacheDir { kind: "dev.gradle.wrapper", label: "Gradle wrapper distributions", rel: ".gradle/wrapper/dists" },
-    CacheDir { kind: "dev.jetbrains", label: "JetBrains caches", rel: ".cache/JetBrains" },
-    CacheDir { kind: "dev.playwright", label: "Playwright browsers", rel: ".cache/ms-playwright" },
-    CacheDir { kind: "dev.cypress", label: "Cypress binaries", rel: ".cache/Cypress" },
-    CacheDir { kind: "dev.bazel", label: "Bazel cache", rel: ".cache/bazel" },
-    CacheDir { kind: "dev.node_gyp", label: "node-gyp headers", rel: ".cache/node-gyp" },
-    CacheDir { kind: "dev.electron", label: "Electron downloads", rel: ".cache/electron" },
-    CacheDir { kind: "dev.nvm", label: "nvm Node versions", rel: ".nvm/versions" },
-    CacheDir { kind: "dev.asdf", label: "asdf installs", rel: ".asdf/installs" },
-    CacheDir { kind: "dev.vscode", label: "VS Code cache", rel: ".config/Code/Cache" },
-    CacheDir { kind: "dev.vscode.cached_data", label: "VS Code cached data", rel: ".config/Code/CachedData" },
+const fn c(kind: &'static str, label: &'static str, rel: &'static str) -> CacheDir {
+    CacheDir { kind, label, rel }
+}
+
+/// Caches at the same place on every OS.
+const COMMON: &[CacheDir] = &[
+    c("dev.go.mod", "Go module cache", "go/pkg/mod"),
+    c("dev.cargo.registry", "Cargo registry", ".cargo/registry"),
+    c("dev.cargo.git", "Cargo git checkouts", ".cargo/git"),
+    c("dev.rustup.toolchains", "Rust toolchains", ".rustup/toolchains"),
+    c("dev.huggingface", "Hugging Face cache", ".cache/huggingface"),
+    c("dev.ollama", "Ollama models", ".ollama/models"),
+    c("dev.maven", "Maven repository", ".m2/repository"),
+    c("dev.gradle", "Gradle caches", ".gradle/caches"),
+    c("dev.gradle.wrapper", "Gradle wrapper distributions", ".gradle/wrapper/dists"),
+    c("dev.nuget", "NuGet packages", ".nuget/packages"),
 ];
+
+#[cfg(target_os = "linux")]
+const OS_DIRS: &[CacheDir] = &[
+    c("dev.go.build", "Go build cache", ".cache/go-build"),
+    c("dev.npm", "npm cache", ".npm"),
+    c("dev.yarn", "Yarn cache", ".cache/yarn"),
+    c("dev.pnpm", "pnpm store", ".local/share/pnpm/store"),
+    c("dev.pip", "pip cache", ".cache/pip"),
+    c("dev.uv", "uv cache", ".cache/uv"),
+    c("dev.jetbrains", "JetBrains caches", ".cache/JetBrains"),
+    c("dev.playwright", "Playwright browsers", ".cache/ms-playwright"),
+    c("dev.cypress", "Cypress binaries", ".cache/Cypress"),
+    c("dev.bazel", "Bazel cache", ".cache/bazel"),
+    c("dev.node_gyp", "node-gyp headers", ".cache/node-gyp"),
+    c("dev.electron", "Electron downloads", ".cache/electron"),
+    c("dev.nvm", "nvm Node versions", ".nvm/versions"),
+    c("dev.asdf", "asdf installs", ".asdf/installs"),
+    c("dev.vscode", "VS Code cache", ".config/Code/Cache"),
+    c("dev.vscode.cached_data", "VS Code cached data", ".config/Code/CachedData"),
+];
+
+#[cfg(target_os = "macos")]
+const OS_DIRS: &[CacheDir] = &[
+    c("dev.go.build", "Go build cache", "Library/Caches/go-build"),
+    c("dev.npm", "npm cache", ".npm"),
+    c("dev.yarn", "Yarn cache", "Library/Caches/Yarn"),
+    c("dev.pnpm", "pnpm store", "Library/pnpm/store"),
+    c("dev.pip", "pip cache", "Library/Caches/pip"),
+    c("dev.uv", "uv cache", ".cache/uv"),
+    c("dev.jetbrains", "JetBrains caches", "Library/Caches/JetBrains"),
+    c("dev.playwright", "Playwright browsers", "Library/Caches/ms-playwright"),
+    c("dev.cypress", "Cypress binaries", "Library/Caches/Cypress"),
+    c("dev.bazel", "Bazel cache", "Library/Caches/bazel"),
+    c("dev.node_gyp", "node-gyp headers", "Library/Caches/node-gyp"),
+    c("dev.electron", "Electron downloads", "Library/Caches/electron"),
+    c("dev.nvm", "nvm Node versions", ".nvm/versions"),
+    c("dev.asdf", "asdf installs", ".asdf/installs"),
+    c("dev.vscode", "VS Code cache", "Library/Application Support/Code/Cache"),
+    c("dev.vscode.cached_data", "VS Code cached data", "Library/Application Support/Code/CachedData"),
+    c("dev.homebrew", "Homebrew downloads", "Library/Caches/Homebrew"),
+    c("dev.cocoapods", "CocoaPods cache", "Library/Caches/CocoaPods"),
+    c("dev.xcode.derived", "Xcode DerivedData", "Library/Developer/Xcode/DerivedData"),
+    c("dev.xcode.device_support", "Xcode device support files", "Library/Developer/Xcode/iOS DeviceSupport"),
+    c("dev.xcode.archives", "Xcode archives", "Library/Developer/Xcode/Archives"),
+    c("dev.simulators", "iOS simulators", "Library/Developer/CoreSimulator/Devices"),
+];
+
+#[cfg(windows)]
+const OS_DIRS: &[CacheDir] = &[
+    c("dev.go.build", "Go build cache", "AppData/Local/go-build"),
+    c("dev.npm", "npm cache", "AppData/Local/npm-cache"),
+    c("dev.yarn", "Yarn cache", "AppData/Local/Yarn/Cache"),
+    c("dev.pnpm", "pnpm store", "AppData/Local/pnpm/store"),
+    c("dev.pip", "pip cache", "AppData/Local/pip/Cache"),
+    c("dev.uv", "uv cache", "AppData/Local/uv/cache"),
+    c("dev.jetbrains", "JetBrains caches", "AppData/Local/JetBrains"),
+    c("dev.playwright", "Playwright browsers", "AppData/Local/ms-playwright"),
+    c("dev.cypress", "Cypress binaries", "AppData/Local/Cypress/Cache"),
+    c("dev.node_gyp", "node-gyp headers", "AppData/Local/node-gyp/Cache"),
+    c("dev.electron", "Electron downloads", "AppData/Local/electron/Cache"),
+    c("dev.nvm", "nvm Node versions", "AppData/Roaming/nvm"),
+    c("dev.vscode", "VS Code cache", "AppData/Roaming/Code/Cache"),
+    c("dev.vscode.cached_data", "VS Code cached data", "AppData/Roaming/Code/CachedData"),
+];
+
+/// Developer caches for this OS, relative to the home folder.
+pub fn cache_dirs() -> impl Iterator<Item = &'static CacheDir> {
+    COMMON.iter().chain(OS_DIRS.iter())
+}
+
+/// The per-user cache folder: generic CACHEDIR.TAG folders inside it are not news.
+const USER_CACHE: &str = if cfg!(target_os = "macos") {
+    "Library/Caches"
+} else if cfg!(windows) {
+    "AppData/Local"
+} else {
+    ".cache"
+};
 
 pub fn caches(ctx: &Ctx) -> ProbeReport {
     report("dev_caches", "Developer caches", "Dev", || {
         let mut v = Vec::new();
-        for c in CACHE_DIRS {
+        for c in cache_dirs() {
             let p = ctx.h(c.rel);
             if !p.exists() {
                 continue;
@@ -56,7 +124,7 @@ pub fn caches(ctx: &Ctx) -> ProbeReport {
             i.meta.insert("files".into(), s.files.into());
             v.push(i);
         }
-        v.sort_by(|a, b| b.size.cmp(&a.size));
+        v.sort_by_key(|x| std::cmp::Reverse(x.size));
         Ok(v)
     })
 }
@@ -64,8 +132,8 @@ pub fn caches(ctx: &Ctx) -> ProbeReport {
 /// node_modules, Rust target/, Python venvs and CACHEDIR.TAG folders found by the walk.
 pub fn artifacts(ctx: &Ctx) -> ProbeReport {
     report("dev_artifacts", "Build and dependency folders", "Dev", || {
-        let known: Vec<String> = CACHE_DIRS.iter().map(|c| path_str(&ctx.h(c.rel))).collect();
-        let user_cache = path_str(&ctx.h(".cache"));
+        let known: Vec<String> = cache_dirs().map(|c| path_str(&ctx.h(c.rel))).collect();
+        let user_cache = path_str(&ctx.h(USER_CACHE));
         let mut v = Vec::new();
         for w in ctx.walks {
             for a in &w.artifacts {
@@ -90,7 +158,7 @@ pub fn artifacts(ctx: &Ctx) -> ProbeReport {
                 v.push(i);
             }
         }
-        v.sort_by(|a, b| b.size.cmp(&a.size));
+        v.sort_by_key(|x| std::cmp::Reverse(x.size));
         Ok(v)
     })
 }

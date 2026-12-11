@@ -8,4 +8,6 @@ license.workspace = true
 fathom-core = { path = "../fathom-core" }
 serde_json = "1"
 anyhow = "1"
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"

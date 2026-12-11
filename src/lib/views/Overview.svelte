@@ -41,16 +41,18 @@
     <div style="max-width: 520px">
       <h2>Where did the disk space go?</h2>
       <p>
-        Fathom walks your filesystems, asks Docker, APT, snapd and friends what they keep, and lists what can be
-        reclaimed, with a safety level for each. It only recommends: it cannot delete anything.
+        Fathom walks your filesystems, asks Docker, package managers and developer tools what they keep, and lists
+        what can be reclaimed, with a safety level for each. It only recommends: it cannot delete anything.
       </p>
       <div class="row" style="justify-content:center; margin-top: 16px">
         <button class="primary" onclick={() => startScan(false)} disabled={app.running}>Scan now</button>
-        <button onclick={() => startScan(true)} disabled={app.running}>Scan as root…</button>
+        {#if app.env?.can_elevate}
+          <button onclick={() => startScan(true)} disabled={app.running}>Scan as root…</button>
+        {/if}
       </div>
       <p class="faint" style="margin-top: 14px; font-size: 12px">
-        A normal scan reads what your user can read. A root scan asks for your password and uses a small read-only
-        helper to measure the rest.
+        A normal scan reads what your user can read.{#if app.env?.can_elevate}
+          A root scan asks for your password and uses a small read-only helper to measure the rest.{/if}
       </p>
     </div>
   </div>

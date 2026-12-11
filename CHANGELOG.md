@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to Fathom are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-12
+
+First release.
+
+### Added
+
+- Parallel, bounded-memory filesystem walk that counts real disk usage, counts
+  hardlinks once and stays on one filesystem.
+- df vs. du reconciliation per filesystem.
+- Collectors for Docker, developer caches and build folders, Trash, browser
+  caches, VM images, local Kubernetes, device backups, large files, old
+  downloads and hidden space (swap, reserved blocks, snapshots).
+- Linux: APT, old kernels, disabled snaps, unused Flatpak runtimes, journald,
+  rotated logs, crash dumps, deleted-but-open files, and root scans through a
+  read-only pkexec helper.
+- macOS: Xcode DerivedData, device support files, archives and simulators,
+  Homebrew and CocoaPods caches, Time Machine local snapshots, the APFS Data
+  volume counted with "/".
+- Windows: Windows Update downloads, temp folders, Windows.old, memory dumps,
+  page and hibernation files, Recycle Bin on each drive.
+- Deterministic findings with a safety level (safe, review, risky), an
+  explanation and a suggested command that is shown, never run.
+- Scan history in SQLite with a diff between any two scans, and JSON export.
+- Optional AI analysis of a scan summary (Anthropic, OpenAI-compatible or
+  Ollama), with home-path redaction; API keys stored in the OS keyring.
+- Background scans while the app is open, and `fathom --scan-headless` for
+  systemd, launchd or Task Scheduler.
+
+[Unreleased]: https://github.com/bete7512/fathom/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bete7512/fathom/releases/tag/v0.1.0

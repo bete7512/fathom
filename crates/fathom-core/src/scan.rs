@@ -7,7 +7,6 @@ use crate::rules::{self, RuleConfig};
 use crate::util::{home_dir, hostname, now_unix, path_str};
 use crate::walk::{walk, WalkOptions};
 use serde::{Deserialize, Serialize};
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -62,12 +61,14 @@ pub fn walk_options(opts: &ScanOptions, root: &str, docker_root: Option<&str>) -
     if let Some(d) = docker_root {
         w.exclude.push(PathBuf::from(d));
     }
+    if let Some(m) = real_mounts().into_iter().find(|m| m.mount_point == root) {
+        w.same_fs = m.extra_devs;
+    }
     let downloads = dirs::download_dir().unwrap_or_else(|| home_dir().join("Downloads"));
-    let same_fs = |a: &std::path::Path, b: &str| {
-        match (std::fs::metadata(a), std::fs::metadata(b)) {
-            (Ok(x), Ok(y)) => x.dev() == y.dev(),
-            _ => false,
-        }
+    let dev = |p: &std::path::Path| crate::platform::dev_of(p);
+    let same_fs = |a: &std::path::Path, b: &str| match (dev(a), dev(std::path::Path::new(b))) {
+        (Some(x), Some(y)) => x == y || w.same_fs.contains(&x),
+        _ => false,
     };
     if downloads.starts_with(root) && same_fs(&downloads, root) {
         w.old_files_dir = Some(downloads);
@@ -89,7 +90,7 @@ pub fn walk_roots(
             break;
         }
         let wo = walk_options(opts, root, docker_root);
-        match walk(&wo, cancel, |p| progress(p)) {
+        match walk(&wo, cancel, progress) {
             Ok(w) => walks.push(w),
             Err(e) => progress(Progress::Message { text: format!("Could not walk {root}: {e}") }),
         }

@@ -4,7 +4,7 @@ use super::{item, report, Ctx, RootFacts};
 use crate::model::*;
 use crate::util::{path_str, run, CmdOut};
 use std::collections::HashSet;
-use std::os::unix::fs::MetadataExt;
+use crate::platform::stat;
 use std::path::Path;
 use std::time::Duration;
 
@@ -27,23 +27,24 @@ pub fn scan_deleted_open() -> Vec<ProbeItem> {
             }
             // stat through the fd link reaches the (unlinked) inode itself.
             let Ok(m) = std::fs::metadata(fd.path()) else { continue };
-            if !m.is_file() || m.nlink() > 0 || !seen.insert((m.dev(), m.ino())) {
+            let st = stat(&m);
+            if !m.is_file() || st.nlink > 0 || !seen.insert((st.dev, st.ino)) {
                 continue;
             }
-            let size = m.blocks() * 512;
+            let size = st.disk;
             if size < 1 << 20 {
                 continue;
             }
             let path = t.trim_end_matches(" (deleted)").to_string();
             let mut i = item("hidden.deleted_open", format!("{comm} (pid {pid}) holds a deleted file"), Some(path), size);
-            i.mtime = Some(m.mtime());
+            i.mtime = Some(st.mtime);
             i.meta.insert("pid".into(), pid.parse::<u64>().unwrap_or(0).into());
             i.meta.insert("process".into(), comm.clone().into());
-            i.meta.insert("dev".into(), m.dev().into());
+            i.meta.insert("dev".into(), st.dev.into());
             v.push(i);
         }
     }
-    v.sort_by(|a, b| b.size.cmp(&a.size));
+    v.sort_by_key(|x| std::cmp::Reverse(x.size));
     v
 }
 
@@ -79,24 +80,73 @@ pub fn reserved(ctx: &Ctx) -> ProbeReport {
     })
 }
 
-pub fn swap(_ctx: &Ctx) -> ProbeReport {
-    report("swap", "Swap files", "Hidden", || {
-        let text = std::fs::read_to_string("/proc/swaps").unwrap_or_default();
-        let mut v = Vec::new();
-        for line in text.lines().skip(1) {
-            let c: Vec<&str> = line.split_whitespace().collect();
-            if c.len() < 4 || c[1] != "file" {
-                continue;
+pub fn swap(ctx: &Ctx) -> ProbeReport {
+    report("swap", "Swap files", "Hidden", || Ok(swap_files(ctx)))
+}
+
+/// Active swap files from /proc/swaps.
+#[cfg(target_os = "linux")]
+fn swap_files(_ctx: &Ctx) -> Vec<ProbeItem> {
+    let text = std::fs::read_to_string("/proc/swaps").unwrap_or_default();
+    let mut v = Vec::new();
+    for line in text.lines().skip(1) {
+        let c: Vec<&str> = line.split_whitespace().collect();
+        if c.len() < 4 || c[1] != "file" {
+            continue;
+        }
+        let path = c[0].replace("\\040", " ");
+        let size = std::fs::metadata(&path).map(|m| stat(&m).disk).unwrap_or_else(|_| c[2].parse::<u64>().unwrap_or(0) * 1024);
+        let mut i = item("hidden.swapfile", "Active swap file", Some(path), size);
+        i.reclaimable = 0;
+        i.meta.insert("used".into(), (c[3].parse::<u64>().unwrap_or(0) * 1024).into());
+        v.push(i);
+    }
+    v
+}
+
+/// macOS keeps swap and the sleep image on the VM volume.
+#[cfg(target_os = "macos")]
+fn swap_files(_ctx: &Ctx) -> Vec<ProbeItem> {
+    let mut v = Vec::new();
+    let Ok(rd) = std::fs::read_dir("/System/Volumes/VM") else { return v };
+    let (mut size, mut n) = (0u64, 0u64);
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("swapfile") || name == "sleepimage" {
+            if let Ok(m) = e.metadata() {
+                size += stat(&m).disk;
+                n += 1;
             }
-            let path = c[0].replace("\\040", " ");
-            let size = std::fs::metadata(&path).map(|m| m.blocks() * 512).unwrap_or_else(|_| c[2].parse::<u64>().unwrap_or(0) * 1024);
-            let mut i = item("hidden.swapfile", "Active swap file", Some(path), size);
-            i.reclaimable = 0;
-            i.meta.insert("used".into(), (c[3].parse::<u64>().unwrap_or(0) * 1024).into());
+        }
+    }
+    if n > 0 {
+        let mut i = item("hidden.swapfile", format!("{n} swap/sleep files"), Some("/System/Volumes/VM".into()), size);
+        i.reclaimable = 0;
+        v.push(i);
+    }
+    v
+}
+
+/// Windows: pagefile.sys, swapfile.sys and hiberfil.sys in each drive's root.
+#[cfg(windows)]
+fn swap_files(ctx: &Ctx) -> Vec<ProbeItem> {
+    let mut v = Vec::new();
+    for m in ctx.mounts {
+        for (name, kind, label) in [
+            ("pagefile.sys", "hidden.swapfile", "Page file"),
+            ("swapfile.sys", "hidden.swapfile", "Swap file (Store apps)"),
+            ("hiberfil.sys", "hidden.hiberfil", "Hibernation file"),
+        ] {
+            let p = format!("{}{name}", m.mount_point);
+            let Ok(md) = std::fs::metadata(&p) else { continue };
+            let mut i = item(kind, label, Some(p), md.len());
+            if kind == "hidden.swapfile" {
+                i.reclaimable = 0;
+            }
             v.push(i);
         }
-        Ok(v)
-    })
+    }
+    v
 }
 
 /// `btrfs subvolume list -s` needs root, so this runs in the helper.
@@ -138,6 +188,18 @@ pub fn snapshots(ctx: &Ctx) -> ProbeReport {
             i.reclaimable = 0;
             v.push(i);
         }
+        // macOS: APFS local Time Machine snapshots. tmutil does not report their size.
+        if cfg!(target_os = "macos") {
+            if let CmdOut::Ok(out) = run("tmutil", &["listlocalsnapshots", "/"], Duration::from_secs(20)) {
+                let n = out.lines().filter(|l| l.contains("com.apple.TimeMachine")).count();
+                if n > 0 {
+                    let mut i = item("hidden.tm_snapshot", format!("{n} local Time Machine snapshots"), Some("/".into()), 0);
+                    i.reclaimable = 0;
+                    i.meta.insert("count".into(), n.into());
+                    v.push(i);
+                }
+            }
+        }
         // Timeshift in rsync mode keeps snapshots as plain directories.
         for dir in ["/timeshift/snapshots", "/run/timeshift/backup/timeshift/snapshots"] {
             let p = Path::new(dir);
@@ -160,7 +222,7 @@ pub fn root_facts(mounts: &[MountInfo]) -> RootFacts {
         _ => None,
     };
     let mut dir_sizes = std::collections::BTreeMap::new();
-    for d in super::system::SYSTEM_DIRS.iter().chain(super::user::SYSTEM_WATCH.iter()) {
+    for d in super::system::SYSTEM_DIRS.iter().chain(super::user::system_watch().iter()) {
         if let Some(s) = crate::walk::du(Path::new(d)) {
             dir_sizes.insert(d.to_string(), s);
         }

@@ -110,6 +110,9 @@ fn spawn_scan(app: AppHandle, elevated_scan: bool, trigger: &str) -> CmdResult<(
 
 #[tauri::command]
 async fn start_scan(app: AppHandle, elevated: bool) -> CmdResult<()> {
+    if elevated && !cfg!(target_os = "linux") {
+        return Err("Root scans are available on Linux only.".into());
+    }
     spawn_scan(app, elevated, "manual")
 }
 
@@ -258,35 +261,77 @@ async fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdRes
 
 #[derive(Serialize)]
 struct Environment {
+    /// "linux", "macos" or "windows".
+    os: String,
+    /// Root scans need pkexec and the helper: Linux only.
+    can_elevate: bool,
     helper: Option<String>,
     helper_installed: bool,
     db_path: String,
     settings_path: String,
     export_dir: String,
-    systemd_unit: String,
+    /// How to scan on a schedule while the app is closed, for this OS.
+    schedule_label: String,
+    schedule_hint: String,
+}
+
+fn schedule_hint(exe: &str) -> (&'static str, String) {
+    if cfg!(target_os = "macos") {
+        (
+            "launchd",
+            format!(
+                "<!-- ~/Library/LaunchAgents/io.github.fathom.scan.plist -->\n\
+                 <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+                 <plist version=\"1.0\"><dict>\n\
+                 \x20 <key>Label</key><string>io.github.fathom.scan</string>\n\
+                 \x20 <key>ProgramArguments</key><array><string>{exe}</string><string>--scan-headless</string></array>\n\
+                 \x20 <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>10</integer></dict>\n\
+                 \x20 <key>LowPriorityIO</key><true/><key>Nice</key><integer>10</integer>\n\
+                 </dict></plist>\n\n\
+                 <!-- then: launchctl load ~/Library/LaunchAgents/io.github.fathom.scan.plist -->"
+            ),
+        )
+    } else if cfg!(windows) {
+        (
+            "Task Scheduler",
+            format!(
+                "# In PowerShell:\n\
+                 schtasks /Create /SC WEEKLY /D MON /ST 10:00 /TN \"Fathom scan\" /TR \"\\\"{exe}\\\" --scan-headless\""
+            ),
+        )
+    } else {
+        (
+            "systemd",
+            format!(
+                "# ~/.config/systemd/user/fathom-scan.service\n\
+                 [Unit]\nDescription=Fathom disk usage scan (read-only)\n\n\
+                 [Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nExecStart={exe} --scan-headless\n\n\
+                 # ~/.config/systemd/user/fathom-scan.timer\n\
+                 [Unit]\nDescription=Weekly Fathom disk usage scan\n\n\
+                 [Timer]\nOnCalendar=weekly\nPersistent=true\nRandomizedDelaySec=1h\n\n\
+                 [Install]\nWantedBy=timers.target\n\n\
+                 # then: systemctl --user daemon-reload && systemctl --user enable --now fathom-scan.timer"
+            ),
+        )
+    }
 }
 
 #[tauri::command]
 async fn get_environment() -> CmdResult<Environment> {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "fathom".into());
-    let unit = format!(
-        "# ~/.config/systemd/user/fathom-scan.service\n\
-         [Unit]\nDescription=Fathom disk usage scan (read-only)\n\n\
-         [Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nExecStart={exe} --scan-headless\n\n\
-         # ~/.config/systemd/user/fathom-scan.timer\n\
-         [Unit]\nDescription=Weekly Fathom disk usage scan\n\n\
-         [Timer]\nOnCalendar=weekly\nPersistent=true\nRandomizedDelaySec=1h\n\n\
-         [Install]\nWantedBy=timers.target\n\n\
-         # then: systemctl --user daemon-reload && systemctl --user enable --now fathom-scan.timer"
-    );
+    let (label, hint) = schedule_hint(&exe);
     let helper = elevated::helper_path();
     Ok(Environment {
+        os: std::env::consts::OS.into(),
+        can_elevate: cfg!(target_os = "linux"),
         helper_installed: helper.as_deref() == Some(std::path::Path::new(elevated::INSTALLED_HELPER)),
         helper: helper.map(|p| p.to_string_lossy().into_owned()),
         db_path: settings::db_path().to_string_lossy().into_owned(),
         settings_path: Settings::path().to_string_lossy().into_owned(),
         export_dir: settings::export_dir().to_string_lossy().into_owned(),
-        systemd_unit: unit,
+        schedule_label: label.into(),
+        schedule_hint: hint,
     })
 }
 
@@ -403,7 +448,8 @@ fn start_scheduler(app: AppHandle) {
     });
 }
 
-/// `fathom --scan-headless`: one scan, saved to the database, for systemd timers.
+/// `fathom --scan-headless`: one scan, saved to the database, for systemd timers,
+/// launchd agents or Task Scheduler.
 pub fn headless_scan() -> i32 {
     let settings = Settings::load();
     let rt = match tokio::runtime::Runtime::new() {

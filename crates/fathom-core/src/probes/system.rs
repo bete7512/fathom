@@ -5,11 +5,24 @@ use crate::model::*;
 use crate::util::{parse_size, path_str, run, CmdOut};
 use regex::Regex;
 use std::collections::{BTreeMap, HashSet};
-use std::os::unix::fs::MetadataExt;
+use crate::platform::{disk_size, mtime as mtime_of};
 use std::path::Path;
 use std::time::Duration;
 
+/// Linux system folders the walker totals (and the root helper sizes).
 pub const SYSTEM_DIRS: &[&str] = &["/var/cache/apt", "/var/log/journal", "/var/crash", "/var/lib/systemd/coredump"];
+
+/// Where each OS keeps crash reports and core dumps.
+fn crash_dirs(ctx: &Ctx) -> Vec<String> {
+    if cfg!(target_os = "macos") {
+        vec![path_str(&ctx.h("Library/Logs/DiagnosticReports")), "/Library/Logs/DiagnosticReports".into()]
+    } else if cfg!(windows) {
+        let root = super::windows::system_drive();
+        vec![format!("{root}Windows/Minidump"), path_str(&ctx.h("AppData/Local/CrashDumps"))]
+    } else {
+        vec!["/var/crash".into(), "/var/lib/systemd/coredump".into()]
+    }
+}
 
 const T: Duration = Duration::from_secs(20);
 
@@ -29,11 +42,11 @@ pub fn apt(ctx: &Ctx) -> ProbeReport {
         for sub in ["archives", "archives/partial"] {
             if let Ok(rd) = std::fs::read_dir(dir.join(sub)) {
                 for e in rd.flatten() {
-                    if e.path().extension().map_or(false, |x| x == "deb") {
+                    if e.path().extension().is_some_and(|x| x == "deb") {
                         if let Ok(m) = e.metadata() {
                             debs += 1;
-                            deb_bytes += m.blocks() * 512;
-                            newest = newest.max(m.mtime());
+                            deb_bytes += disk_size(&m);
+                            newest = newest.max(mtime_of(&m));
                         }
                     }
                 }
@@ -126,7 +139,7 @@ pub fn parse_snap_list(text: &str) -> Vec<(String, String, bool)> {
         if cols.len() < 3 {
             continue;
         }
-        let disabled = cols.last().map_or(false, |n| n.split(',').any(|x| x == "disabled"));
+        let disabled = cols.last().is_some_and(|n| n.split(',').any(|x| x == "disabled"));
         v.push((cols[0].to_string(), cols[2].to_string(), disabled));
     }
     v
@@ -145,7 +158,7 @@ pub fn snaps(_ctx: &Ctx) -> ProbeReport {
                 continue;
             }
             let file = format!("/var/lib/snapd/snaps/{name}_{rev}.snap");
-            let (size, mtime) = std::fs::metadata(&file).map(|m| (m.blocks() * 512, Some(m.mtime()))).unwrap_or((0, None));
+            let (size, mtime) = std::fs::metadata(&file).map(|m| (disk_size(&m), Some(mtime_of(&m)))).unwrap_or((0, None));
             let mut i = item("system.snap.disabled", format!("{name} revision {rev} (disabled)"), Some(file), size);
             i.mtime = mtime;
             i.meta.insert("name".into(), name.into());
@@ -231,7 +244,7 @@ pub fn journald(ctx: &Ctx) -> ProbeReport {
             // Without root (or the adm/systemd-journal group) journalctl sees only user journals.
             let walked = ctx.size(Path::new("/var/log/journal")).map(|s| s.size);
             if let Some(w) = walked {
-                if bytes.map_or(true, |b| w > b) {
+                if bytes.is_none_or(|b| w > b) {
                     bytes = Some(w);
                 }
             }
@@ -267,15 +280,15 @@ pub fn logs(_ctx: &Ctx) -> ProbeReport {
                     }
                     continue;
                 }
-                let size = m.blocks() * 512;
+                let size = disk_size(&m);
                 let name = e.file_name().to_string_lossy().into_owned();
                 if is_rotated_log(&name) {
                     rotated += size;
                     count += 1;
-                    newest = newest.max(m.mtime());
+                    newest = newest.max(mtime_of(&m));
                 } else if size >= 500 << 20 {
                     let mut i = item("system.log.large", format!("Large active log {name}"), Some(path_str(&p)), size);
-                    i.mtime = Some(m.mtime());
+                    i.mtime = Some(mtime_of(&m));
                     i.reclaimable = 0;
                     big_active.push(i);
                 }
@@ -299,7 +312,8 @@ pub fn crash(ctx: &Ctx) -> ProbeReport {
         if let Some(r) = ctx.root.filter(|r| !r.coredumps.is_empty()) {
             v.extend(r.coredumps.iter().cloned());
         }
-        for dir in ["/var/crash", "/var/lib/systemd/coredump"] {
+        for dir in crash_dirs(ctx) {
+            let dir = dir.as_str();
             if v.iter().any(|i| i.path.as_deref() == Some(dir)) {
                 continue;
             }
@@ -309,8 +323,8 @@ pub fn crash(ctx: &Ctx) -> ProbeReport {
                 if let Ok(m) = e.metadata() {
                     if m.is_file() {
                         n += 1;
-                        b += m.blocks() * 512;
-                        newest = newest.max(m.mtime());
+                        b += disk_size(&m);
+                        newest = newest.max(mtime_of(&m));
                     }
                 }
             }
@@ -318,6 +332,14 @@ pub fn crash(ctx: &Ctx) -> ProbeReport {
                 let mut i = item("system.crash", format!("{n} crash dumps"), Some(dir.into()), b);
                 i.mtime = Some(newest);
                 i.meta.insert("count".into(), n.into());
+                v.push(i);
+            }
+        }
+        if cfg!(windows) {
+            let dump = format!("{}Windows/MEMORY.DMP", super::windows::system_drive());
+            if let Ok(m) = std::fs::metadata(&dump) {
+                let mut i = item("system.crash", "Kernel memory dump", Some(dump), disk_size(&m));
+                i.mtime = Some(mtime_of(&m));
                 v.push(i);
             }
         }

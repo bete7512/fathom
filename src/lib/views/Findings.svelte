@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Finding, Safety } from "../api";
   import { app, explore, toast } from "../state.svelte";
-  import { ago, bytes, copyText, date } from "../format";
+  import { ago, bytes, copyText, date, under } from "../format";
   import SafetyBadge from "../SafetyBadge.svelte";
 
   let snap = $derived(app.snapshot);
@@ -37,7 +37,7 @@
   });
 
   function inWalk(p: string) {
-    return snap?.walks.some((w) => p === w.root || p.startsWith(w.root === "/" ? "/" : w.root + "/")) && p.startsWith("/") && !p.includes(" (");
+    return snap?.walks.some((w) => under(p, w.root)) && !p.includes(" (");
   }
 
   async function copy(cmd: string) {

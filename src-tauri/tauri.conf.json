@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Fathom — disk usage",
+        "title": "Fathom \u2014 disk usage",
         "width": 1320,
         "height": 860,
         "minWidth": 980,
@@ -26,18 +26,29 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
+    "targets": "all",
     "category": "Utility",
     "shortDescription": "Where did the disk space go, and what can be safely reclaimed?",
-    "longDescription": "A read-only disk usage analyzer for Ubuntu that knows what big things are (Docker build cache, old snaps, target/ folders) and says which are safe to remove. It only recommends; it never deletes.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
-    "linux": {
-      "deb": {
-        "depends": ["pkexec"],
-        "files": {
-          "/usr/lib/fathom/fathom-helper": "../target/release/fathom-helper",
-          "/usr/share/polkit-1/actions/io.github.fathom.helper.policy": "../polkit/io.github.fathom.helper.policy"
-        }
+    "longDescription": "A read-only disk usage analyzer for Linux, macOS and Windows that knows what big things are (Docker build cache, old snaps, Xcode DerivedData, node_modules, target/ folders) and says which are safe to remove. It only recommends; it never deletes.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "copyright": "Copyright \u00a9 2026 Fathom contributors. MIT License.",
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
       }
     }
   }
