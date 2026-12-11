@@ -191,7 +191,7 @@ fn snapshot(growth: u64, age_days: i64) -> Snapshot {
         finished_at: now,
         hostname: "demo".into(),
         home: h.into(),
-        mounts: vec![MountInfo { mount_point: "/".into(), source: "/dev/nvme0n1p2".into(), fstype: "ext4".into(), dev: 2049, total: 502 * GB, used, avail: 502 * GB - used - 25 * GB, reserved: 25 * GB }],
+        mounts: vec![MountInfo { mount_point: "/".into(), source: "/dev/nvme0n1p2".into(), fstype: "ext4".into(), dev: 2049, total: 502 * GB, used, avail: 502 * GB - used - 25 * GB, reserved: 25 * GB, ..Default::default() }],
         walks: vec![WalkResult {
             root: "/".into(),
             bytes: walked,

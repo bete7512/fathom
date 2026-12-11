@@ -1,4 +1,4 @@
-import { api, events, type Progress, type ScanSummary, type Settings, type Snapshot } from "./api";
+import { api, events, type Environment, type Progress, type ScanSummary, type Settings, type Snapshot } from "./api";
 
 export type View = "overview" | "explore" | "findings" | "history" | "ai" | "settings";
 
@@ -16,6 +16,7 @@ export const app = $state({
   snapshot: null as Snapshot | null,
   scans: [] as ScanSummary[],
   settings: null as Settings | null,
+  env: null as Environment | null,
   running: false,
   elevated: false,
   startedAt: 0,
@@ -44,6 +45,7 @@ export async function refreshScans() {
 
 export async function init() {
   app.settings = await api.settings();
+  app.env = await api.environment();
   app.running = await api.scanRunning();
   await Promise.all([loadSnapshot(), refreshScans()]);
 

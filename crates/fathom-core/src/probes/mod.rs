@@ -5,6 +5,7 @@ pub mod docker;
 pub mod hidden;
 pub mod system;
 pub mod user;
+pub mod windows;
 
 use crate::model::*;
 use crate::util::home_dir;
@@ -51,10 +52,20 @@ impl<'a> Ctx<'a> {
 /// Paths the walker should report totals for, so probes need not re-walk them.
 pub fn watch_paths() -> Vec<PathBuf> {
     let home = home_dir();
-    let mut v: Vec<PathBuf> = dev::CACHE_DIRS.iter().map(|c| home.join(c.rel)).collect();
+    let mut v: Vec<PathBuf> = dev::cache_dirs().map(|c| home.join(c.rel)).collect();
     v.extend(user::home_watch().into_iter().map(|r| home.join(r)));
-    v.extend(user::SYSTEM_WATCH.iter().map(PathBuf::from));
-    v.extend(system::SYSTEM_DIRS.iter().map(PathBuf::from));
+    v.extend(user::system_watch().into_iter().map(PathBuf::from));
+    if cfg!(target_os = "linux") {
+        v.extend(system::SYSTEM_DIRS.iter().map(PathBuf::from));
+    }
+    if cfg!(windows) {
+        v.extend(windows::watch());
+        v.push(home.join("AppData/Local/Temp"));
+        v.push(home.join("AppData/Local/CrashDumps"));
+    }
+    if cfg!(target_os = "macos") {
+        v.push(home.join("Library/Logs/DiagnosticReports"));
+    }
     v
 }
 
@@ -86,13 +97,17 @@ pub(crate) fn item(kind: &str, label: impl Into<String>, path: Option<String>, s
 /// Every synchronous probe, in display order. Docker runs separately (async).
 pub fn run_sync(ctx: &Ctx, cancel: &std::sync::atomic::AtomicBool, mut on_start: impl FnMut(&str, &str)) -> Vec<ProbeReport> {
     type P = fn(&Ctx) -> ProbeReport;
-    let probes: &[(&str, &str, P)] = &[
+    type List<'l> = &'l [(&'l str, &'l str, P)];
+    let linux: &[(&str, &str, P)] = &[
         ("apt", "APT cache", system::apt),
         ("kernels", "Old kernels", system::kernels),
         ("snaps", "Disabled snap revisions", system::snaps),
         ("flatpak", "Unused Flatpak runtimes", system::flatpak),
         ("journald", "systemd journal", system::journald),
         ("logs", "Rotated logs", system::logs),
+    ];
+    let windows: &[(&str, &str, P)] = &[("windows", "Windows system files", windows::system)];
+    let common: &[(&str, &str, P)] = &[
         ("crash", "Crash dumps", system::crash),
         ("dev_caches", "Developer caches", dev::caches),
         ("dev_artifacts", "Build and dependency folders", dev::artifacts),
@@ -100,15 +115,27 @@ pub fn run_sync(ctx: &Ctx, cancel: &std::sync::atomic::AtomicBool, mut on_start:
         ("user_caches", "Thumbnails and browser caches", user::caches),
         ("vms", "VM images", user::vms),
         ("k8s", "Local Kubernetes", user::k8s),
+        ("mobile_backups", "Device backups", user::mobile_backups),
         ("large_files", "Large files", user::large_files),
         ("old_downloads", "Old downloads", user::old_downloads),
-        ("deleted_open", "Deleted files still open", hidden::deleted_open),
+    ];
+    let hidden_linux: &[(&str, &str, P)] = &[("deleted_open", "Deleted files still open", hidden::deleted_open)];
+    let hidden: &[(&str, &str, P)] = &[
         ("reserved", "Reserved blocks", hidden::reserved),
         ("swap", "Swap files", hidden::swap),
         ("snapshots", "Filesystem snapshots", hidden::snapshots),
     ];
-    probes
-        .iter()
+    let os: (List, List) = if cfg!(target_os = "linux") {
+        (linux, hidden_linux)
+    } else if cfg!(windows) {
+        (windows, &[])
+    } else {
+        (&[], &[])
+    };
+    os.0.iter()
+        .chain(common)
+        .chain(os.1)
+        .chain(hidden)
         .take_while(|_| !cancel.load(std::sync::atomic::Ordering::Relaxed))
         .map(|(id, name, f)| {
             on_start(id, name);

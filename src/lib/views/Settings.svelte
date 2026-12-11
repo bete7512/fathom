@@ -145,7 +145,7 @@
       {#if s.llm.provider !== "ollama"}
         <div class="key" class:off={!s.llm.enabled}>
           <div class="muted small">
-            API key: stored in the OS keyring (Secret Service), never in a config file.
+            API key: stored in the OS keyring ({env?.os === "macos" ? "Keychain" : env?.os === "windows" ? "Credential Manager" : "Secret Service"}), never in a config file.
             {#if keyStored === true}<b style="color: var(--safe)">A key is stored.</b>{:else if keyStored === false}<b>No key stored.</b>{/if}
           </div>
           <div class="row">
@@ -169,22 +169,24 @@
         <h3>Read-only by design</h3>
         <ul class="muted small">
           <li>The app runs as you. It has no shell plugin and no filesystem write scope, so even a frontend bug cannot delete anything.</li>
-          <li>
-            Root scans use <code>fathom-helper</code> via pkexec: it reads sizes and prints JSON, nothing else.
-            {#if env.helper}Helper: <code>{env.helper}</code>{env.helper_installed ? "" : " (development build)"}.{:else}<b style="color: var(--review)">Helper not found: install the .deb or run <code>cargo build -p fathom-helper</code>.</b>{/if}
-          </li>
+          {#if env.can_elevate}
+            <li>
+              Root scans use <code>fathom-helper</code> via pkexec: it reads sizes and prints JSON, nothing else.
+              {#if env.helper}Helper: <code>{env.helper}</code>{env.helper_installed ? "" : " (development build)"}.{:else}<b style="color: var(--review)">Helper not found: install the .deb or run <code>cargo build -p fathom-helper</code>.</b>{/if}
+            </li>
+          {/if}
           <li>Suggested commands are text. Fathom never runs them.</li>
           <li>Fathom writes only its own data: <code>{env.db_path}</code>, <code>{env.settings_path}</code>, and JSON exports in <code>{env.export_dir}</code>.</li>
         </ul>
       </section>
 
       <section class="panel">
-        <div class="row"><h3>Scheduled scans with systemd</h3><span class="spacer"></span>
-          <button onclick={async () => (await copyText(env!.systemd_unit)) && toast("Copied")}>Copy</button></div>
+        <div class="row"><h3>Scheduled scans with {env.schedule_label}</h3><span class="spacer"></span>
+          <button onclick={async () => (await copyText(env!.schedule_hint)) && toast("Copied")}>Copy</button></div>
         <p class="muted small">
-          To scan even when the app is closed, create these two user units yourself. Fathom does not install them.
+          To scan even when the app is closed, set this up yourself. Fathom does not install it.
         </p>
-        <pre class="cmd">{env.systemd_unit}</pre>
+        <pre class="cmd">{env.schedule_hint}</pre>
       </section>
     {/if}
   </div>

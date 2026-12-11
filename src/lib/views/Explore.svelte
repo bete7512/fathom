@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type TreeNode } from "../api";
   import { app } from "../state.svelte";
-  import { bytes, count, date, pct } from "../format";
+  import { bytes, count, date, pct, relative, under } from "../format";
   import Treemap from "../Treemap.svelte";
 
   let snap = $derived(app.snapshot);
@@ -18,7 +18,7 @@
     if (target) {
       path = target;
       app.exploreTarget = "";
-    } else if (!path || !roots.some((r) => path === r || path.startsWith(r === "/" ? "/" : r + "/"))) {
+    } else if (!path || !roots.some((r) => under(path, r))) {
       path = roots[0] ?? "";
     }
   });
@@ -40,12 +40,12 @@
   });
 
   let root = $derived(
-    roots.filter((r) => path === r || path.startsWith(r === "/" ? "/" : r + "/")).sort((a, b) => b.length - a.length)[0] ?? "/",
+    roots.filter((r) => under(path, r)).sort((a, b) => b.length - a.length)[0] ?? "/",
   );
   let crumbs = $derived.by(() => {
     const out = [{ name: root, path: root }];
     const rest = path.slice(root.length).split("/").filter(Boolean);
-    let acc = root === "/" ? "" : root;
+    let acc = root.replace(/\/$/, "");
     for (const seg of rest) {
       acc += "/" + seg;
       out.push({ name: seg, path: acc });
@@ -55,7 +55,7 @@
 
   let files = $derived(
     (snap?.walks.flatMap((w) => w.top_files) ?? [])
-      .filter((f) => f.path.startsWith(path === "/" ? "/" : path + "/"))
+      .filter((f) => f.path !== path && under(f.path, path))
       .slice(0, 12),
   );
 
@@ -125,7 +125,7 @@
               <tbody>
                 {#each files as f}
                   <tr>
-                    <td class="mono ellipsis small" title={f.path}>{f.path.slice(path.length + (path === "/" ? 0 : 1))}</td>
+                    <td class="mono ellipsis small" title={f.path}>{relative(f.path, path)}</td>
                     <td class="num">{bytes(f.size)}</td>
                     <td class="num faint">{date(f.mtime)}</td>
                   </tr>

@@ -16,6 +16,10 @@ use std::sync::Arc;
 
 /// Under pkexec, point HOME at the invoking user's home so home-relative paths
 /// (caches, Downloads) match the user's own scan.
+#[cfg(not(unix))]
+fn adopt_invoking_user_home() {}
+
+#[cfg(unix)]
 fn adopt_invoking_user_home() {
     let Some(uid) = std::env::var("PKEXEC_UID").ok().and_then(|s| s.parse::<u32>().ok()) else { return };
     unsafe {

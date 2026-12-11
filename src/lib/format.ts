@@ -75,3 +75,13 @@ export const SAFETY_LABEL: Record<string, string> = {
   risky: "Risky",
   info: "Info",
 };
+
+/** `path` is `root` or inside it. Roots are "/" or "/mnt/x" (Unix) or "C:/" (Windows). */
+export function under(path: string, root: string): boolean {
+  return path === root || path.startsWith(root.endsWith("/") ? root : root + "/");
+}
+
+/** `path` relative to `dir`, without a leading slash. */
+export function relative(path: string, dir: string): string {
+  return path.slice(dir.length).replace(/^\//, "");
+}

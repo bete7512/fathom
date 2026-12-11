@@ -158,7 +158,7 @@ pub struct WalkResult {
 }
 
 /// A real filesystem and its `statvfs` numbers.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MountInfo {
     pub mount_point: String,
     pub source: String,
@@ -169,6 +169,10 @@ pub struct MountInfo {
     pub avail: u64,
     /// Blocks reserved for root (ext4 reserved blocks): free but not available.
     pub reserved: u64,
+    /// Other filesystems walked as part of this one: the APFS volumes that share
+    /// a container with "/" on macOS (firmlinks put /Users on the Data volume).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_devs: Vec<u64>,
 }
 
 /// df vs. what the collectors explain, per mount.

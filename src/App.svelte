@@ -96,11 +96,13 @@
       {:else}
         <div class="row" style="flex:1">
           <button class="primary" onclick={() => startScan(false)}>Scan now</button>
-          <button
-            onclick={() => startScan(true)}
-            title="Runs the read-only fathom-helper through pkexec to measure folders only root can read"
-            >Scan as root…</button
-          >
+          {#if app.env?.can_elevate}
+            <button
+              onclick={() => startScan(true)}
+              title="Runs the read-only fathom-helper through pkexec to measure folders only root can read"
+              >Scan as root…</button
+            >
+          {/if}
           {#if app.error}<span class="err ellipsis" title={app.error}>⚠ {app.error}</span>{/if}
         </div>
       {/if}

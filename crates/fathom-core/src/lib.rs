@@ -6,6 +6,7 @@
 pub mod llm;
 pub mod model;
 pub mod mounts;
+pub mod platform;
 pub mod probes;
 pub mod rules;
 pub mod scan;

@@ -287,7 +287,7 @@ impl Store {
                     .iter()
                     .filter(|r| d.path == **r || d.path.starts_with(&format!("{}/", r.trim_end_matches('/'))))
                     .max_by_key(|r| r.len());
-                best.map_or(true, |b| *b == mine)
+                best.is_none_or(|b| *b == mine)
             });
         }
         Ok(serde_json::to_string_pretty(&s)?)
@@ -411,7 +411,7 @@ impl Store {
             })
             .filter(|c| c.delta != 0)
             .collect();
-        cats.sort_by(|a, b| b.delta.abs().cmp(&a.delta.abs()));
+        cats.sort_by_key(|x| std::cmp::Reverse(x.delta.abs()));
 
         let (old_s, new_s) = (self.summary(old_id)?, self.summary(new_id)?);
         Ok(Diff {

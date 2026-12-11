@@ -141,7 +141,7 @@ pub fn build_summary(snap: &Snapshot, dirs: &[DirRecord], cfg: &LlmConfig) -> Va
     let mut categories: Vec<Value> = Vec::new();
     for p in &snap.probes {
         let mut items: Vec<&ProbeItem> = p.items.iter().collect();
-        items.sort_by(|a, b| b.size.cmp(&a.size));
+        items.sort_by_key(|x| std::cmp::Reverse(x.size));
         let total: u64 = p.items.iter().filter(|i| i.kind != "docker.total").map(|i| i.size).sum();
         categories.push(json!({
             "probe": p.name,
@@ -176,7 +176,7 @@ pub fn build_summary(snap: &Snapshot, dirs: &[DirRecord], cfg: &LlmConfig) -> Va
         .collect();
 
     let mut top_dirs: Vec<&DirRecord> = dirs.iter().filter(|d| d.depth >= 1 && d.depth <= 4).collect();
-    top_dirs.sort_by(|a, b| b.size.cmp(&a.size));
+    top_dirs.sort_by_key(|x| std::cmp::Reverse(x.size));
     let top_dirs: Vec<Value> = top_dirs
         .iter()
         .take(n * 2)

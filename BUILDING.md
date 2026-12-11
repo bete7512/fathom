@@ -2,15 +2,18 @@
 
 The requirements live in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). This file covers building it.
 
-## Prerequisites (Ubuntu 24.04)
+## Prerequisites
 
-```sh
-sudo apt install build-essential curl pkexec \
-  libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
-  libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
-```
+Rust (stable, via rustup) and Node 20+ (`.tool-versions` pins Node 26 for asdf), plus:
 
-You also need Rust (stable, via rustup) and Node 20+ (`.tool-versions` pins Node 26 for asdf).
+* **Ubuntu/Debian:**
+  ```sh
+  sudo apt install build-essential curl pkexec \
+    libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
+    libayatana-appindicator3-dev librsvg2-dev libssl-dev libdbus-1-dev
+  ```
+* **macOS:** `xcode-select --install`
+* **Windows:** Visual Studio Build Tools with "Desktop development with C++".
 
 ## Develop
 
@@ -23,17 +26,36 @@ npx tauri dev
 ## Package
 
 ```sh
-npx tauri build --bundles deb   # also builds fathom-helper in release mode
-sudo apt install ./target/release/bundle/deb/Fathom_0.1.0_amd64.deb
+npx tauri build                 # this OS's installers, in target/release/bundle/
 ```
 
-The .deb installs the app, the helper at `/usr/lib/fathom/fathom-helper`, and a polkit
-policy (`io.github.fathom.helper`), so the password prompt explains what it is for.
+On Linux this builds `.deb`, `.rpm` and AppImage (`src-tauri/tauri.linux.conf.json`) and
+also builds `fathom-helper` in release mode (`scripts/build-helper.mjs`). The `.deb` and
+`.rpm` install the app, the helper at `/usr/lib/fathom/fathom-helper`, and a polkit policy
+(`io.github.fathom.helper`), so the password prompt explains what it is for. On macOS it
+builds a `.app` and `.dmg`; on Windows an NSIS `.exe` and an `.msi`.
+
+## Release
+
+```sh
+node scripts/bump-version.mjs 0.2.0   # Cargo.toml, package.json, tauri.conf.json, lockfiles
+# add "## [0.2.0]" to CHANGELOG.md
+git commit -am "Release v0.2.0" && git tag v0.2.0 && git push origin main v0.2.0
+```
+
+`.github/workflows/release.yml` runs on `v*` tags: `scripts/check-version.mjs` fails the
+release if the tag and the app version differ; it then builds on Linux (x64, arm64), macOS
+(Apple Silicon, Intel) and Windows, uploads the installers and `SHA256SUMS.txt` to a draft
+release, and publishes it with notes from `scripts/release-notes.mjs`. A failed build
+leaves the release as a draft. To rebuild an existing tag, run the workflow by hand with
+the tag as input.
 
 ## Tests
 
 ```sh
-cargo test -p fathom-core
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p fathom-core --example scan_smoke   # walks your home folder, read-only
 npm run check
 ```
 
@@ -41,9 +63,10 @@ npm run check
 
 | Part (README) | Where |
 |---|---|
-| Filesystem walk | `crates/fathom-core/src/walk.rs`: parallel rayon walker, `st_blocks*512`, hardlinks once by `(dev, inode)`, one filesystem per walk, skips `/proc /sys /dev /run` and the Docker root, counts permission-denied, keeps dir totals ≥ N MB and the top K files |
+| Filesystem walk | `crates/fathom-core/src/walk.rs`: parallel rayon walker, `st_blocks*512`, hardlinks once by `(dev, inode)`, one filesystem per walk, skips pseudo filesystems and the Docker root, counts permission-denied, keeps dir totals ≥ N MB and the top K files |
+| OS differences | `platform.rs` (file metadata, filesystem ids, host name, skipped paths) and `mounts.rs` (`/proc/self/mountinfo` on Linux, `getmntinfo` with APFS containers on macOS, fixed drives on Windows). Paths use `/` on every OS (`C:/Users/...`) |
 | Docker probe | `probes/docker.rs`: bollard `/system/df`, covering dangling/unused images, stopped containers, unused volumes, and build cache split into reclaimable and in use |
-| System probes | `probes/system.rs`: APT cache, old kernels, disabled snap revisions, unused Flatpak runtimes, journald, rotated logs, crash dumps |
+| System probes | `probes/system.rs`: APT cache, old kernels, disabled snap revisions, unused Flatpak runtimes, journald, rotated logs (Linux), crash dumps (each OS); `probes/windows.rs`: Windows Update downloads, temp folders, Windows.old. `probes/mod.rs::run_sync` picks the probes for the OS |
 | Dev caches | `probes/dev.rs`: Go, Cargo, npm/yarn/pnpm, pip/uv, Maven/Gradle and more, plus `node_modules`, Rust `target/`, venvs and CACHEDIR.TAG folders found by the walk |
 | User space | `probes/user.rs`: Trash, thumbnails, browser caches, VM images, minikube/k3s, large files, old downloads |
 | Hidden space | `probes/hidden.rs`: deleted-but-open files (`/proc/*/fd`), reserved blocks, swap files, ZFS/btrfs/Timeshift snapshots; `scan.rs` reconciles df against the walk per mount |
@@ -61,10 +84,11 @@ npm run check
   database (`~/.local/share/fathom/fathom.db`), its settings (`~/.config/fathom/settings.json`),
   and JSON exports, which are new files created in Downloads and never overwrite anything.
 * The helper runs under pkexec, rejects anything but real mount points, and prints JSON.
-* API keys are stored in the Secret Service keyring (`keyring` crate), not in settings.
+* API keys are stored in the OS keyring (`keyring` crate: Secret Service, Keychain or
+  Credential Manager), not in settings.
 
 ## Scheduled scans
 
 * While the app is open: Settings → Background scan.
 * With the app closed: `fathom --scan-headless` runs one scan and saves it. Settings shows a
-  systemd user timer you can install yourself; the app never installs it.
+  systemd timer, launchd agent or Task Scheduler command for the OS; the app never installs it.

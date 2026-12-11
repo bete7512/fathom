@@ -176,12 +176,15 @@ export interface Settings {
 }
 
 export interface Environment {
+  os: "linux" | "macos" | "windows" | string;
+  can_elevate: boolean;
   helper: string | null;
   helper_installed: boolean;
   db_path: string;
   settings_path: string;
   export_dir: string;
-  systemd_unit: string;
+  schedule_label: string;
+  schedule_hint: string;
 }
 
 export interface Analysis {

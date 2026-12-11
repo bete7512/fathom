@@ -17,14 +17,12 @@ use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashSet};
 use std::fs::FileType;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Paths that are never real disk usage.
-pub const PSEUDO_PATHS: &[&str] = &["/proc", "/sys", "/dev", "/run"];
+pub use crate::platform::pseudo_paths;
 
 #[derive(Debug, Clone)]
 pub struct WalkOptions {
@@ -45,6 +43,9 @@ pub struct WalkOptions {
     pub threads: usize,
     /// Build/cache folders smaller than this are not reported.
     pub min_artifact_bytes: u64,
+    /// Other filesystems to treat as part of the root's (APFS volumes that
+    /// share a container on macOS).
+    pub same_fs: Vec<u64>,
 }
 
 impl WalkOptions {
@@ -61,31 +62,15 @@ impl WalkOptions {
             progress_every: Duration::from_millis(150),
             threads: 0,
             min_artifact_bytes: 1 << 20,
+            same_fs: Vec::new(),
         }
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-struct Stat {
-    blocks: u64,
-    len: u64,
-    dev: u64,
-    ino: u64,
-    nlink: u64,
-    mtime: i64,
-    atime: i64,
-}
+use crate::platform::Stat;
 
 fn stat_of(meta: &std::fs::Metadata) -> Stat {
-    Stat {
-        blocks: meta.blocks().saturating_mul(512),
-        len: meta.len(),
-        dev: meta.dev(),
-        ino: meta.ino(),
-        nlink: meta.nlink(),
-        mtime: meta.mtime(),
-        atime: meta.atime(),
-    }
+    crate::platform::stat(meta)
 }
 
 /// Keeps the K largest items.
@@ -222,35 +207,35 @@ impl Shared<'_> {
         agg.files += 1;
         agg.mtime_max = agg.mtime_max.max(s.mtime);
         if !self.first_link(s) {
-            self.hardlink_dedup.fetch_add(s.blocks, Relaxed);
+            self.hardlink_dedup.fetch_add(s.disk, Relaxed);
             return;
         }
-        agg.size += s.blocks;
+        agg.size += s.disk;
         agg.apparent += s.len;
-        *own += s.blocks;
-        self.bytes.fetch_add(s.blocks, Relaxed);
+        *own += s.disk;
+        self.bytes.fetch_add(s.disk, Relaxed);
         if !ft.is_file() {
             return;
         }
-        let rec = || FileRecord { path: path_str(path), size: s.blocks, apparent: s.len, mtime: s.mtime, atime: s.atime };
-        if s.blocks >= self.top_min.load(Relaxed) && self.o.top_files > 0 {
+        let rec = || FileRecord { path: path_str(path), size: s.disk, apparent: s.len, mtime: s.mtime, atime: s.atime };
+        if s.disk >= self.top_min.load(Relaxed) && self.o.top_files > 0 {
             let mut t = self.top.lock().unwrap();
-            t.push(s.blocks, rec());
+            t.push(s.disk, rec());
             self.top_min.store(t.threshold(), Relaxed);
         }
         if in_old && s.mtime < self.old_cutoff {
             let mut o = self.old.lock().unwrap();
             o.0 += 1;
-            o.1 += s.blocks;
-            if s.blocks >= self.old_min.load(Relaxed) {
-                o.2.push(s.blocks, rec());
+            o.1 += s.disk;
+            if s.disk >= self.old_min.load(Relaxed) {
+                o.2.push(s.disk, rec());
                 self.old_min.store(o.2.threshold(), Relaxed);
             }
         }
     }
 
     fn visit(&self, path: PathBuf, depth: u32, me: Stat, hint: Option<ArtifactKind>, in_artifact: bool, in_old: bool) -> Agg {
-        let mut agg = Agg { size: me.blocks, apparent: me.len, files: 0, dirs: 0, mtime_max: me.mtime };
+        let mut agg = Agg { size: me.disk, apparent: me.len, files: 0, dirs: 0, mtime_max: me.mtime };
         self.dirs.fetch_add(1, Relaxed);
         if self.cancel.load(Relaxed) {
             self.cancelled.store(true, Relaxed);
@@ -287,7 +272,9 @@ impl Shared<'_> {
                 _ => {}
             }
             let child = e.path();
-            let meta = match std::fs::symlink_metadata(&child) {
+            // DirEntry::metadata does not follow symlinks, and on Windows it comes
+            // from the directory listing itself instead of opening each file.
+            let meta = match e.metadata() {
                 Ok(m) => m,
                 Err(err) => {
                     self.count_error(&err, &child);
@@ -299,12 +286,12 @@ impl Shared<'_> {
             if ft.is_dir() {
                 if self.exclude.contains(&child) {
                     self.excluded.lock().unwrap().push(path_str(&child));
-                } else if s.dev != self.root_dev {
+                } else if s.dev != self.root_dev && !self.o.same_fs.contains(&s.dev) {
                     self.skipped.lock().unwrap().push(path_str(&child));
                 } else {
                     subdirs.push((child, s, name));
                 }
-            } else if ft.is_block_device() || ft.is_char_device() || ft.is_fifo() || ft.is_socket() {
+            } else if crate::platform::is_special(&ft) {
                 self.files.fetch_add(1, Relaxed);
                 agg.files += 1;
             } else {
@@ -382,10 +369,10 @@ pub fn walk(
         anyhow::bail!("{} is not a directory", root.display());
     }
     let mut exclude: HashSet<PathBuf> = opts.exclude.iter().cloned().collect();
-    exclude.extend(PSEUDO_PATHS.iter().map(PathBuf::from));
+    exclude.extend(pseudo_paths().iter().map(PathBuf::from));
     let sh = Shared {
         o: opts,
-        root_dev: root_meta.dev(),
+        root_dev: stat_of(&root_meta).dev,
         exclude,
         watch: opts.watch.iter().cloned().collect(),
         old_cutoff: now_unix() - i64::from(opts.old_days) * 86_400,
@@ -498,7 +485,8 @@ pub fn walk(
 pub fn du(path: &Path) -> Option<DirStat> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.is_dir() {
-        return Some(DirStat { size: meta.blocks() * 512, files: 1, mtime_max: meta.mtime() });
+        let s = stat_of(&meta);
+        return Some(DirStat { size: s.disk, files: 1, mtime_max: s.mtime });
     }
     let mut o = WalkOptions::new(path);
     o.min_dir_bytes = u64::MAX;
@@ -508,7 +496,7 @@ pub fn du(path: &Path) -> Option<DirStat> {
     o.progress_every = Duration::from_secs(3600);
     let cancel = AtomicBool::new(false);
     let r = walk(&o, &cancel, |_| {}).ok()?;
-    let mtime = r.dirs_kept.first().map_or(meta.mtime(), |d| d.mtime_max);
+    let mtime = r.dirs_kept.first().map_or(stat_of(&meta).mtime, |d| d.mtime_max);
     Some(DirStat { size: r.bytes, files: r.files, mtime_max: mtime })
 }
 
@@ -557,8 +545,10 @@ mod tests {
 
         assert!(!r.cancelled);
         assert_eq!(r.files, 7);
-        assert!(r.hardlink_bytes_deduped >= 1 << 20, "hardlink counted once");
-        assert!(r.bytes < 64 << 20, "sparse file counted by blocks: {}", r.bytes);
+        if cfg!(unix) {
+            assert!(r.hardlink_bytes_deduped >= 1 << 20, "hardlink counted once");
+            assert!(r.bytes < 64 << 20, "sparse file counted by blocks: {}", r.bytes);
+        }
         assert!(r.apparent_bytes >= 1 << 30);
         let a = r.watched.get(&path_str(&root.join("a"))).unwrap();
         assert!(a.size >= 1 << 20);
@@ -569,10 +559,17 @@ mod tests {
         assert!(kinds.contains(&(ArtifactKind::PythonVenv, path_str(&root.join("venv")))));
         let rootrec = r.dirs_kept.iter().find(|d| d.depth == 0).unwrap();
         assert_eq!(rootrec.size, r.bytes);
-        assert!(r.top_files[0].path.ends_with("big.bin") || r.top_files[0].path.ends_with("link.bin"));
+        // On Windows the sparse file counts at its full length (no allocation size),
+        // so it is the largest file there.
+        let largest = &r.top_files[0].path;
+        if cfg!(unix) {
+            assert!(largest.ends_with("big.bin") || largest.ends_with("link.bin"), "{largest}");
+        } else {
+            assert!(largest.ends_with("sparse.img"), "{largest}");
+        }
         // Children sum to their parent.
         let kids: u64 = r.dirs_kept.iter().filter(|d| d.depth == 1).map(|d| d.size).sum();
-        assert_eq!(kids + rootrec.own_bytes + fs::symlink_metadata(root).unwrap().blocks() * 512, rootrec.size);
+        assert_eq!(kids + rootrec.own_bytes + crate::platform::disk_size(&fs::symlink_metadata(root).unwrap()), rootrec.size);
 
         let d = du(&root.join("a")).unwrap();
         assert_eq!(d.size, a.size);

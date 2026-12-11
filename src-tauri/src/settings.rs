@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct LlmSettings {
     /// Off unless the user opts in.
     pub enabled: bool,
@@ -15,11 +16,6 @@ pub struct LlmSettings {
     pub config: LlmConfig,
 }
 
-impl Default for LlmSettings {
-    fn default() -> Self {
-        Self { enabled: false, config: LlmConfig::default() }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
