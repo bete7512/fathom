@@ -559,7 +559,14 @@ mod tests {
         assert!(kinds.contains(&(ArtifactKind::PythonVenv, path_str(&root.join("venv")))));
         let rootrec = r.dirs_kept.iter().find(|d| d.depth == 0).unwrap();
         assert_eq!(rootrec.size, r.bytes);
-        assert!(r.top_files[0].path.ends_with("big.bin") || r.top_files[0].path.ends_with("link.bin"));
+        // On Windows the sparse file counts at its full length (no allocation size),
+        // so it is the largest file there.
+        let largest = &r.top_files[0].path;
+        if cfg!(unix) {
+            assert!(largest.ends_with("big.bin") || largest.ends_with("link.bin"), "{largest}");
+        } else {
+            assert!(largest.ends_with("sparse.img"), "{largest}");
+        }
         // Children sum to their parent.
         let kids: u64 = r.dirs_kept.iter().filter(|d| d.depth == 1).map(|d| d.size).sum();
         assert_eq!(kids + rootrec.own_bytes + crate::platform::disk_size(&fs::symlink_metadata(root).unwrap()), rootrec.size);
