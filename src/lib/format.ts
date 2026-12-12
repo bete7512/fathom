@@ -12,6 +12,22 @@ export function bytes(n: number | null | undefined, digits = 1): string {
   return neg ? `−${s}` : s;
 }
 
+/** Bytes per second. */
+export function rate(n: number): string {
+  return n < 1 ? "0 B/s" : `${bytes(Math.round(n))}/s`;
+}
+
+export function percent(n: number): string {
+  return n > 0 && n < 0.1 ? "<0.1%" : `${n.toFixed(n >= 10 ? 0 : 1)}%`;
+}
+
+export function duration(secs: number): string {
+  const d = Math.floor(secs / 86400);
+  const h = Math.floor((secs % 86400) / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+}
+
 export function signedBytes(n: number): string {
   return (n > 0 ? "+" : "") + bytes(n);
 }

@@ -21,6 +21,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 dirs = "6"
 chrono = "0.4"
 log = "0.4"
+tauri-plugin-notification = "2"
 
 # API keys live in the OS keyring: Secret Service on Linux, Keychain on macOS,
 # Credential Manager on Windows.

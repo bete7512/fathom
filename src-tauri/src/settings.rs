@@ -27,6 +27,14 @@ pub struct Settings {
     pub old_days: u32,
     pub stale_days: i64,
     pub keep_scans: usize,
+    /// Files, projects and apps not used for this long are listed as unused.
+    pub unused_months: u32,
+    /// Compare the content of big files to find copies; makes scans slower.
+    pub find_duplicates: bool,
+    /// Keep a week of processor, memory, disk and network use.
+    pub perf_history: bool,
+    /// Look for new security alerts now and then while the app is open.
+    pub security_watch: bool,
     /// Background scans while the app is open; 0 = off.
     pub schedule_hours: u32,
     pub llm: LlmSettings,
@@ -41,6 +49,10 @@ impl Default for Settings {
             old_days: 90,
             stale_days: 90,
             keep_scans: 30,
+            unused_months: 12,
+            find_duplicates: false,
+            perf_history: false,
+            security_watch: false,
             schedule_hours: 0,
             llm: LlmSettings::default(),
         }
@@ -78,6 +90,8 @@ impl Settings {
             large_file_bytes: (self.large_file_gb.max(0.1) * (1u64 << 30) as f64) as u64,
             old_days: self.old_days.max(1),
             stale_days: self.stale_days.max(1),
+            unused_days: i64::from(self.unused_months.max(1)) * 365 / 12,
+            find_duplicates: self.find_duplicates,
         }
     }
 }

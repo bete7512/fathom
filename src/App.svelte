@@ -7,6 +7,8 @@
   import Explore from "./lib/views/Explore.svelte";
   import Findings from "./lib/views/Findings.svelte";
   import History from "./lib/views/History.svelte";
+  import Performance from "./lib/views/Performance.svelte";
+  import Security from "./lib/views/Security.svelte";
   import Analysis from "./lib/views/Analysis.svelte";
   import SettingsView from "./lib/views/Settings.svelte";
 
@@ -29,6 +31,8 @@
     { id: "explore", label: "Explore", icon: "▦" },
     { id: "findings", label: "Findings", icon: "✓" },
     { id: "history", label: "History", icon: "↺" },
+    { id: "performance", label: "Performance", icon: "∿" },
+    { id: "security", label: "Security", icon: "◈" },
     { id: "ai", label: "AI analysis", icon: "✦" },
     { id: "settings", label: "Settings", icon: "⚙" },
   ];
@@ -121,6 +125,10 @@
         <Findings />
       {:else if app.view === "history"}
         <History />
+      {:else if app.view === "performance"}
+        <Performance />
+      {:else if app.view === "security"}
+        <Security />
       {:else if app.view === "ai"}
         <Analysis />
       {:else}

@@ -134,6 +134,8 @@ pub fn artifacts(ctx: &Ctx) -> ProbeReport {
     report("dev_artifacts", "Build and dependency folders", "Dev", || {
         let known: Vec<String> = cache_dirs().map(|c| path_str(&ctx.h(c.rel))).collect();
         let user_cache = path_str(&ctx.h(USER_CACHE));
+        let projects: Vec<&String> = ctx.walks.iter().flat_map(|w| &w.projects).collect();
+        let mut active = std::collections::HashMap::new();
         let mut v = Vec::new();
         for w in ctx.walks {
             for a in &w.artifacts {
@@ -154,6 +156,13 @@ pub fn artifacts(ctx: &Ctx) -> ProbeReport {
                 };
                 let mut i = item(kind, label, Some(a.path.clone()), a.size);
                 i.mtime = Some(a.mtime_max);
+                // Dependencies sit untouched while a project is in daily use, so the
+                // project's own activity says whether they are stale.
+                let project = projects.iter().filter(|p| crate::util::is_under(&a.path, p)).max_by_key(|p| p.len());
+                let last = project.and_then(|p| *active.entry(*p).or_insert_with(|| super::unused::project_activity(std::path::Path::new(p))));
+                if let Some(t) = last {
+                    i.meta.insert("project_active".into(), t.into());
+                }
                 i.meta.insert("files".into(), a.files.into());
                 v.push(i);
             }

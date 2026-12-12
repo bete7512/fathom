@@ -11,6 +11,9 @@ show what is big. Fathom also knows *what* the big things are (Docker build cach
 kernels, Xcode DerivedData, Windows Update downloads, stale `node_modules`, Rust `target/`
 folders and more) and tells you which ones are safe to remove.
 
+It also shows, live, which programs are using your processor, memory, disk and network, and
+checks for things that look suspicious.
+
 It only recommends. It never deletes anything, and it is built so that it can't.
 
 ![Overview](docs/screenshots/overview.png)
@@ -86,14 +89,45 @@ Get the installer for your system from the
     Timeshift, Time Machine), and deleted files still held open
 - **Safety levels.** Every finding is marked **safe**, **review** or **risky**, with a
   one-line explanation and the command you would run to clean it up yourself.
+- **Finds what you no longer use.** Large files and projects untouched for a year, apps you
+  haven't opened, installers of programs you already have and, if you turn it on, duplicate
+  files. Projects without a remote copy are marked risky.
 - **Explains the gap.** Shows how much of the used space it can account for on each disk,
   and what it couldn't read.
 - **History.** Every scan is saved, so you can see what grew since last week. Scans can be
-  exported as JSON.
+  exported as JSON, and suggestions as a script in which every command is commented out.
 - **Fast.** Scans about 5 million files in under a minute, using around 150 MB of memory.
 - **Optional AI summary.** Off by default. When turned on, it sends a summary of a scan
   (sizes and paths, never file contents) to the model you pick: Claude, GPT, Gemini, Grok,
   Mistral, DeepSeek, Groq, OpenRouter, any OpenAI-compatible API, or a local Ollama model. You can preview exactly what is sent and hide your home folder paths.
+
+### Live performance
+
+![Performance](docs/screenshots/performance.png)
+
+- **What is being used:** processor, memory, disk and network, updated every second or two.
+- **Who is using it:** programs, not hundreds of processes. A browser's 40 processes are one
+  row, and containers and virtual machines appear by name. Open a row to see the details.
+- **Whether it matters:** full memory is usually healthy, so Fathom tells you when something
+  is really slowing the computer down, which program causes it and what you can do.
+- **Who is connected:** open connections, and which programs accept them from your network.
+- **History:** optional, kept for a week on your computer only.
+
+### Security check
+
+![Security](docs/screenshots/security.png)
+
+- **Suspicious things:** programs running from temporary folders or posing as part of the
+  system, startup entries that download and run something, and known attack scripts. Each
+  comes with the reason, the evidence and the likely innocent explanation.
+- **Everything that starts by itself,** and what is new since your last check.
+- **Open ports** that other computers on your network can reach.
+- **Built-in protection:** whether the firewall, updates and disk encryption are on.
+
+It is a second look, not an antivirus. If you have ClamAV installed, Fathom can run it on your
+downloads for you.
+
+### More screenshots
 
 | Explore | Findings |
 |---|---|
@@ -105,12 +139,14 @@ Get the installer for your system from the
 
 ## Read-only by design
 
-- **Nothing is deleted.** Suggested commands are shown as text for you to copy. Fathom never
+- **Nothing is deleted, stopped or blocked.** Suggested commands are shown as text for you to copy. Fathom never
   runs them, and the app has no permission to run programs or write your files.
 - **Runs as you.** On Linux, **Scan as root…** measures folders only root can read, using a
   small helper that reads sizes and nothing else. The app itself never runs as root.
-- **Writes only its own data:** its scan history and settings, plus JSON exports you ask
-  for, saved as new files in Downloads.
+- **Writes only its own data:** its history and settings, plus exports you ask for, saved as
+  new files in Downloads.
+- **Stays on your computer.** Nothing is sent anywhere unless you turn on the AI summary, which
+  never includes what you opened and when, your running programs or the security check.
 - **Keys stay in your keychain.** API keys for the AI summary are stored in the system
   keychain, never in a config file.
 
@@ -123,16 +159,12 @@ launchd agent (macOS) or Task Scheduler entry (Windows) that runs `fathom --scan
 ## Platform notes
 
 - **Linux:** root scans need the `.deb` or `.rpm` package; the AppImage scans as your user
-  only.
+  only. Network use per program covers the TCP connections of your own programs.
 - **macOS:** give Fathom Full Disk Access (System Settings → Privacy & Security) to measure
   everything under `~/Library`.
 - **Windows:** sizes are estimated from file lengths, so compressed and sparse files may
-  show slightly larger than they really are.
-
-## Roadmap
-
-Planned next: finding large files you haven't used in a long time, and a read-only security
-check for suspicious files, processes and startup items. See [PLAN.md](PLAN.md).
+  show slightly larger than they really are. Windows doesn't say which program uses the
+  network or when apps were last opened, so those are not shown.
 
 ## Building from source
 

@@ -4,6 +4,7 @@ pub mod dev;
 pub mod docker;
 pub mod hidden;
 pub mod system;
+pub mod unused;
 pub mod user;
 pub mod windows;
 
@@ -29,11 +30,15 @@ pub struct Ctx<'a> {
     pub walks: &'a [WalkResult],
     pub large_file_bytes: u64,
     pub root: Option<&'a RootFacts>,
+    /// Not used for this long counts as unused.
+    pub unused_days: i64,
+    pub find_duplicates: bool,
+    pub cancel: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 impl<'a> Ctx<'a> {
     pub fn new(mounts: &'a [MountInfo], walks: &'a [WalkResult]) -> Self {
-        Ctx { home: home_dir(), mounts, walks, large_file_bytes: 2 << 30, root: None }
+        Ctx { home: home_dir(), mounts, walks, large_file_bytes: 2 << 30, root: None, unused_days: 365, find_duplicates: false, cancel: None }
     }
     pub fn h(&self, rel: &str) -> PathBuf {
         self.home.join(rel)
@@ -118,6 +123,11 @@ pub fn run_sync(ctx: &Ctx, cancel: &std::sync::atomic::AtomicBool, mut on_start:
         ("mobile_backups", "Device backups", user::mobile_backups),
         ("large_files", "Large files", user::large_files),
         ("old_downloads", "Old downloads", user::old_downloads),
+        ("unused_files", "Files not used for a long time", unused::stale_files),
+        ("unused_projects", "Projects not touched for a long time", unused::stale_projects),
+        ("installers", "Leftover installers", unused::installers),
+        ("unused_apps", "Apps not opened for a long time", unused::unused_apps),
+        ("duplicates", "Duplicate files", unused::duplicates),
     ];
     let hidden_linux: &[(&str, &str, P)] = &[("deleted_open", "Deleted files still open", hidden::deleted_open)];
     let hidden: &[(&str, &str, P)] = &[

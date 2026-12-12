@@ -60,3 +60,9 @@ jobs:
       - name: Headless scan of the home folder (smoke test)
         shell: bash
         run: cargo run -q -p fathom-core --example scan_smoke
+
+      - name: Live monitor and security check (smoke test)
+        shell: bash
+        run: |
+          cargo run -q -p fathom-core --example perf_smoke
+          cargo run -q -p fathom-core --example security_smoke

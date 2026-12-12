@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScanOptions {
     /// Mount points to walk; empty means every real filesystem.
     pub roots: Vec<String>,
@@ -20,6 +21,10 @@ pub struct ScanOptions {
     pub large_file_bytes: u64,
     pub old_days: u32,
     pub stale_days: i64,
+    /// Files, projects and apps not used for this long are listed as unused.
+    pub unused_days: i64,
+    /// Compare the content of big files to find copies (slower).
+    pub find_duplicates: bool,
 }
 
 impl Default for ScanOptions {
@@ -31,6 +36,8 @@ impl Default for ScanOptions {
             large_file_bytes: 2 << 30,
             old_days: 90,
             stale_days: 90,
+            unused_days: 365,
+            find_duplicates: false,
         }
     }
 }
@@ -198,11 +205,13 @@ pub async fn run_scan(
         let docker = probes::docker::probe(docker_root.clone()).await;
 
         let facts = elevated.facts;
-        let (mounts2, walks2, p2, large, c2) =
-            (mounts.clone(), walks.clone(), progress.clone(), opts.large_file_bytes, cancel.clone());
+        let (mounts2, walks2, p2, o2, c2) = (mounts.clone(), walks.clone(), progress.clone(), opts.clone(), cancel.clone());
         reports = tokio::task::spawn_blocking(move || {
             let mut ctx = Ctx::new(&mounts2, &walks2);
-            ctx.large_file_bytes = large;
+            ctx.large_file_bytes = o2.large_file_bytes;
+            ctx.unused_days = o2.unused_days;
+            ctx.find_duplicates = o2.find_duplicates;
+            ctx.cancel = Some(&c2);
             ctx.root = facts.as_ref();
             probes::run_sync(&ctx, &c2, |id, name| p2(Progress::Probe { id: id.into(), name: name.into() }))
         })

@@ -1,7 +1,7 @@
 //! Fathom desktop app: Tauri commands over fathom-core.
 //!
 //! Read-only by design. No command takes a path to write or a command to run:
-//! the only files written are the app's own database, its settings, and JSON
+//! the only files written are the app's own database, its settings, and
 //! exports created (never overwritten) in the Downloads folder.
 
 mod elevated;
@@ -10,12 +10,15 @@ mod settings;
 use fathom_core::llm::{self, LlmConfig, Provider};
 use fathom_core::model::*;
 use fathom_core::mounts::real_mounts;
+use fathom_core::perf::{Connection, Monitor, Point, Sample};
 use fathom_core::scan::{run_scan, select_roots, Elevated};
-use fathom_core::store::{Analysis, Diff, ScanSummary, Store};
+use fathom_core::security::{self, Alert, Report};
+use fathom_core::store::{Analysis, Diff, PerfMinute, ScanSummary, Store};
 use serde::Serialize;
 use settings::Settings;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::process::ChildStdin;
 
@@ -34,6 +37,13 @@ pub struct AppState {
     settings: Mutex<Settings>,
     scan: Mutex<Option<ScanHandle>>,
     helper_stdin: Arc<Mutex<Option<ChildStdin>>>,
+    monitor: Mutex<Option<Monitor>>,
+    /// When container names were last read.
+    names_at: Mutex<Option<Instant>>,
+    /// When performance history was last saved (Unix milliseconds).
+    recorded: Mutex<i64>,
+    /// Set while a security check runs; true asks it to stop.
+    check: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -223,19 +233,17 @@ async fn delete_scan(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
     state.store.lock().unwrap().delete(id).map_err(err)
 }
 
-/// Write the full snapshot as JSON into the Downloads folder. Never overwrites.
-#[tauri::command]
-async fn export_scan(state: State<'_, AppState>, id: i64) -> CmdResult<String> {
+/// Write a new file in the Downloads folder. Never overwrites.
+fn export(stem: &str, ext: &str, content: &str) -> CmdResult<String> {
     use std::io::Write;
-    let json = state.store.lock().unwrap().export_json(id).map_err(err)?;
     let dir = settings::export_dir();
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     for n in 0..100 {
-        let name = if n == 0 { format!("fathom-scan-{id}-{stamp}.json") } else { format!("fathom-scan-{id}-{stamp}-{n}.json") };
+        let name = if n == 0 { format!("{stem}-{stamp}.{ext}") } else { format!("{stem}-{stamp}-{n}.{ext}") };
         let path = dir.join(name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
-                f.write_all(json.as_bytes()).map_err(err)?;
+                f.write_all(content.as_bytes()).map_err(err)?;
                 return Ok(path.to_string_lossy().into_owned());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -243,6 +251,221 @@ async fn export_scan(state: State<'_, AppState>, id: i64) -> CmdResult<String> {
         }
     }
     Err("Could not pick a file name for the export.".into())
+}
+
+/// The full snapshot as JSON.
+#[tauri::command]
+async fn export_scan(state: State<'_, AppState>, id: i64) -> CmdResult<String> {
+    let json = state.store.lock().unwrap().export_json(id).map_err(err)?;
+    export(&format!("fathom-scan-{id}"), "json", &json)
+}
+
+/// The suggested commands as a script in which every line is commented out.
+/// The file is not made executable.
+#[tauri::command]
+async fn export_script(state: State<'_, AppState>, id: i64) -> CmdResult<String> {
+    let snap = state.store.lock().unwrap().load(id).map_err(err)?;
+    export(&format!("fathom-cleanup-{id}"), if cfg!(windows) { "ps1" } else { "sh" }, &fathom_core::script::script(&snap))
+}
+
+// ------------------------------------------------------------- performance
+
+/// A reading from the one monitor, which is created on first use.
+fn take_sample(app: &AppHandle, expand: &[String], watch_net: bool) -> CmdResult<Sample> {
+    let state = app.state::<AppState>();
+    let mut slot = state.monitor.lock().unwrap();
+    if slot.is_none() {
+        *slot = Some(Monitor::new().map_err(err)?);
+    }
+    Ok(slot.as_mut().expect("just set").sample(expand, watch_net))
+}
+
+#[tauri::command]
+async fn perf_sample(app: AppHandle, expand: Vec<String>, watch_net: bool) -> CmdResult<Sample> {
+    let state = app.state::<AppState>();
+    let due = {
+        let mut at = state.names_at.lock().unwrap();
+        let due = at.is_none_or(|t| t.elapsed() > Duration::from_secs(30));
+        if due {
+            *at = Some(Instant::now());
+        }
+        due
+    };
+    if due {
+        // Asking Docker can be slow, so the reading does not wait for it.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let names = fathom_core::probes::docker::names().await;
+            if let Some(m) = app.state::<AppState>().monitor.lock().unwrap().as_mut() {
+                m.set_containers(names);
+            }
+        });
+    }
+    tokio::task::spawn_blocking(move || take_sample(&app, &expand, watch_net)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn perf_connections(app: AppHandle) -> CmdResult<Vec<Connection>> {
+    tokio::task::spawn_blocking(move || Ok(app.state::<AppState>().monitor.lock().unwrap().as_ref().map(Monitor::connections).unwrap_or_default())).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn perf_history(state: State<'_, AppState>, hours: u32) -> CmdResult<Vec<PerfMinute>> {
+    let since = fathom_core::util::now_unix() - i64::from(hours.clamp(1, 168)) * 3600;
+    state.store.lock().unwrap().perf_since(since).map_err(err)
+}
+
+#[tauri::command]
+async fn clear_perf_history(state: State<'_, AppState>) -> CmdResult<()> {
+    state.store.lock().unwrap().clear_perf().map_err(err)
+}
+
+/// Performance history, only if turned on: two readings a minute, saved as one row.
+fn start_recorder(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            if !app.state::<AppState>().settings.lock().unwrap().perf_history {
+                continue;
+            }
+            let a = app.clone();
+            let _ = tokio::task::spawn_blocking(move || record(&a)).await;
+        }
+    });
+}
+
+fn record(app: &AppHandle) {
+    let Ok(s) = take_sample(app, &[], false) else { return };
+    let state = app.state::<AppState>();
+    let mut last = state.recorded.lock().unwrap();
+    if s.t - *last < 55_000 {
+        return;
+    }
+    let minute: Vec<&Point> = s.history.iter().filter(|p| p.t > s.t - 60_000).collect();
+    let n = minute.len().max(1) as f64;
+    let avg = |f: fn(&Point) -> f64| minute.iter().map(|p| f(p)).sum::<f64>() / n;
+    let point = Point {
+        t: s.t,
+        cpu: avg(|p| f64::from(p.cpu)) as f32,
+        memory: avg(|p| p.memory as f64) as u64,
+        swap: avg(|p| p.swap as f64) as u64,
+        disk_read: avg(|p| p.disk_read),
+        disk_write: avg(|p| p.disk_write),
+        rx: avg(|p| p.rx),
+        tx: avg(|p| p.tx),
+    };
+    // The biggest by processor and by memory.
+    let mut by_cpu: Vec<&fathom_core::perf::App> = s.apps.iter().collect();
+    by_cpu.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
+    let mut by_mem = by_cpu.clone();
+    by_mem.sort_by_key(|a| std::cmp::Reverse(a.memory));
+    let mut apps: Vec<(String, f32, u64)> = Vec::new();
+    for a in by_cpu.into_iter().take(5).chain(by_mem.into_iter().take(8)) {
+        if !apps.iter().any(|x| x.0 == a.name) {
+            apps.push((a.name.clone(), a.cpu, a.memory));
+        }
+    }
+    if state.store.lock().unwrap().save_perf(&PerfMinute { point, apps }).is_ok() {
+        *last = s.t;
+    }
+}
+
+// ---------------------------------------------------------------- security
+
+/// Lets one check run at a time, and lets it be stopped.
+fn start_check(state: &AppState) -> CmdResult<Arc<AtomicBool>> {
+    let mut slot = state.check.lock().unwrap();
+    if slot.is_some() {
+        return Err("A check is already running.".into());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    *slot = Some(cancel.clone());
+    Ok(cancel)
+}
+
+#[tauri::command]
+async fn security_check(app: AppHandle) -> CmdResult<Report> {
+    let cancel = start_check(&app.state::<AppState>())?;
+    let a = app.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let mut r = security::check(&cancel, &mut |s| {
+            let _ = a.emit("security://step", s);
+        })?;
+        a.state::<AppState>().store.lock().unwrap().save_security(&mut r)?;
+        anyhow::Ok(r)
+    })
+    .await;
+    app.state::<AppState>().check.lock().unwrap().take();
+    res.map_err(err)?.map_err(|e| format!("{e:#}"))
+}
+
+/// Only if ClamAV is installed, and only when asked.
+#[tauri::command]
+async fn clamav_scan(app: AppHandle) -> CmdResult<Vec<Alert>> {
+    let cancel = start_check(&app.state::<AppState>())?;
+    let res = tokio::task::spawn_blocking(move || security::clamav::scan(&security::clamav::folders(), &cancel)).await;
+    app.state::<AppState>().check.lock().unwrap().take();
+    res.map_err(err)?.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn security_cancel(state: State<'_, AppState>) -> CmdResult<()> {
+    if let Some(c) = state.check.lock().unwrap().as_ref() {
+        c.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn security_report(state: State<'_, AppState>) -> CmdResult<Option<Report>> {
+    state.store.lock().unwrap().security().map_err(err)
+}
+
+#[tauri::command]
+async fn security_trust(state: State<'_, AppState>, id: String, on: bool) -> CmdResult<()> {
+    state.store.lock().unwrap().trust(&id, on).map_err(err)
+}
+
+/// The startup list was read: nothing in it is new any more.
+#[tauri::command]
+async fn security_startup_seen(state: State<'_, AppState>) -> CmdResult<()> {
+    let store = state.store.lock().unwrap();
+    match store.security().map_err(err)? {
+        Some(r) => store.startup_seen(&r.startup).map_err(err),
+        None => Ok(()),
+    }
+}
+
+/// Security watch, only if turned on: a quick look every 15 minutes, and a
+/// desktop notification for each new thing. It stops nothing by itself.
+fn start_watch(app: AppHandle) {
+    use tauri_plugin_notification::NotificationExt;
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(900)).await;
+            if !app.state::<AppState>().settings.lock().unwrap().security_watch {
+                continue;
+            }
+            let a = app.clone();
+            let news = tokio::task::spawn_blocking(move || {
+                let (alerts, startup) = security::quick()?;
+                a.state::<AppState>().store.lock().unwrap().unannounced(alerts, startup)
+            })
+            .await;
+            let Ok(Ok((alerts, startup))) = news else { continue };
+            let mut lines: Vec<String> = alerts.iter().map(|a| a.title.clone()).collect();
+            lines.extend(startup.iter().map(|s| format!("New: \"{}\" now starts by itself", s.name)));
+            if !lines.is_empty() {
+                let more = lines.len().saturating_sub(3);
+                lines.truncate(3);
+                if more > 0 {
+                    lines.push(format!("and {more} more"));
+                }
+                let _ = app.notification().builder().title("Fathom: worth a look").body(lines.join("\n")).show();
+                let _ = app.emit("security://news", ());
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------- settings
@@ -439,7 +662,7 @@ async fn list_analyses(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Ana
 fn start_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+            tokio::time::sleep(Duration::from_secs(300)).await;
             let state = app.state::<AppState>();
             let hours = state.settings.lock().unwrap().schedule_hours;
             if hours == 0 || state.scan.lock().unwrap().is_some() {
@@ -500,11 +723,19 @@ pub fn run() {
         settings: Mutex::new(Settings::load()),
         scan: Mutex::new(None),
         helper_stdin: Arc::new(Mutex::new(None)),
+        monitor: Mutex::new(None),
+        names_at: Mutex::new(None),
+        recorded: Mutex::new(0),
+        check: Mutex::new(None),
     };
     tauri::Builder::default()
         .manage(state)
+        // Used from Rust only: the page has no permission to call it.
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             start_scheduler(app.handle().clone());
+            start_recorder(app.handle().clone());
+            start_watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -518,6 +749,17 @@ pub fn run() {
             diff_scans,
             delete_scan,
             export_scan,
+            export_script,
+            perf_sample,
+            perf_connections,
+            perf_history,
+            clear_perf_history,
+            security_check,
+            clamav_scan,
+            security_cancel,
+            security_report,
+            security_trust,
+            security_startup_seen,
             get_settings,
             save_settings,
             get_environment,

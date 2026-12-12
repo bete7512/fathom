@@ -23,6 +23,11 @@ pub fn is_abs_path(s: &str) -> bool {
     s.starts_with('/') || crate::platform::drive_dev(s).is_some()
 }
 
+/// `path` is `dir` or inside it.
+pub fn is_under(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|r| r.is_empty() || r.starts_with('/') || dir.ends_with('/'))
+}
+
 pub fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
@@ -38,9 +43,22 @@ pub enum CmdOut {
     Failed(String),
 }
 
+/// A command that opens no console window on Windows.
+pub(crate) fn command(prog: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(prog);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 /// Run a fixed command (no shell) with a timeout and return its stdout.
 pub fn run(prog: &str, args: &[&str], timeout: Duration) -> CmdOut {
-    let child = Command::new(prog)
+    let child = command(prog)
         .args(args)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
@@ -52,10 +70,21 @@ pub fn run(prog: &str, args: &[&str], timeout: Duration) -> CmdOut {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CmdOut::NotInstalled,
         Err(e) => return CmdOut::Failed(e.to_string()),
     };
+    // Read while it runs: a program blocks once the pipe is full.
+    fn drain(p: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut p) = p {
+                let _ = p.read_to_end(&mut v);
+            }
+            v
+        })
+    }
+    let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let start = std::time::Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(s)) => break s,
             Ok(None) if start.elapsed() > timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -64,11 +93,11 @@ pub fn run(prog: &str, args: &[&str], timeout: Duration) -> CmdOut {
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => return CmdOut::Failed(e.to_string()),
         }
-    }
-    match child.wait_with_output() {
-        Ok(out) if out.status.success() => CmdOut::Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
-        Ok(out) => CmdOut::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-        Err(e) => CmdOut::Failed(e.to_string()),
+    };
+    if status.success() {
+        CmdOut::Ok(String::from_utf8_lossy(&stdout.join().unwrap_or_default()).into_owned())
+    } else {
+        CmdOut::Failed(String::from_utf8_lossy(&stderr.join().unwrap_or_default()).trim().to_string())
     }
 }
 
@@ -125,6 +154,13 @@ pub fn shq(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn long_output_does_not_hang() {
+        let CmdOut::Ok(s) = run("seq", &["1", "100000"], Duration::from_secs(10)) else { panic!("failed") };
+        assert_eq!(s.lines().count(), 100_000);
+    }
     #[test]
     fn sizes() {
         assert_eq!(parse_size("1.5G"), Some(1610612736));

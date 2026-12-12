@@ -149,6 +149,9 @@ pub struct WalkResult {
     pub dirs_kept: Vec<DirRecord>,
     pub top_files: Vec<FileRecord>,
     pub artifacts: Vec<ArtifactDir>,
+    /// Folders holding a `.git` folder.
+    #[serde(default)]
+    pub projects: Vec<String>,
     pub watched: BTreeMap<String, DirStat>,
     pub old_files: Option<OldFiles>,
     pub duration_ms: u64,
@@ -188,7 +191,7 @@ pub struct Reconciliation {
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub id: Option<i64>,
     pub started_at: i64,

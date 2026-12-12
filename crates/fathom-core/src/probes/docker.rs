@@ -22,6 +22,16 @@ pub async fn info() -> DockerInfo {
     }
 }
 
+/// Running containers: id -> name. Empty when Docker is not there.
+pub async fn names() -> std::collections::HashMap<String, String> {
+    let Ok(d) = connect() else { return Default::default() };
+    let list = d.list_containers::<String>(None);
+    let Ok(Ok(list)) = tokio::time::timeout(std::time::Duration::from_secs(3), list).await else { return Default::default() };
+    list.into_iter()
+        .filter_map(|c| Some((c.id?, c.names?.first()?.trim_start_matches('/').to_string())))
+        .collect()
+}
+
 fn friendly(err: &str) -> ProbeStatus {
     if err.contains("No such file") || err.contains("not found") || err.contains("Connection refused") {
         ProbeStatus::Skipped("Docker is not running or not installed".into())
