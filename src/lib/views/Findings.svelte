@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Finding, Safety } from "../api";
+  import { api, type Finding, type Safety } from "../api";
   import { app, explore, toast } from "../state.svelte";
   import { ago, bytes, copyText, date, under } from "../format";
   import SafetyBadge from "../SafetyBadge.svelte";
@@ -43,6 +43,14 @@
   async function copy(cmd: string) {
     if (await copyText(cmd)) toast("Command copied. Review it before running it in a terminal.");
   }
+
+  async function saveScript() {
+    try {
+      toast(`Saved to ${await api.exportScript(snap!.id!)}. Every command in it is commented out.`);
+    } catch (e) {
+      toast(`Could not save: ${e}`);
+    }
+  }
 </script>
 
 {#if !snap}
@@ -74,6 +82,7 @@
     <div class="summary muted">
       {list.length} findings, <b style="color: var(--text)">{bytes(total)}</b> reclaimable.
       Fathom never runs these commands; copy one only after reading what it does.
+      {#if snap.id != null}<button class="ghost link" onclick={saveScript} title="A file in Downloads with every command commented out">Save all as a script to review</button>{/if}
     </div>
 
     <div class="panel list">
@@ -161,6 +170,10 @@
   }
   .summary {
     font-size: 13px;
+  }
+  .link {
+    color: var(--accent);
+    padding: 0 4px;
   }
   .list {
     padding: 0;

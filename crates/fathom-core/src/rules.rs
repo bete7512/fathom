@@ -42,6 +42,15 @@ fn meta_u64(i: &ProbeItem, k: &str) -> u64 {
     i.meta.get(k).and_then(|v| v.as_u64()).unwrap_or(0)
 }
 
+/// "14 months", "3 years".
+fn long_time(days: u64) -> String {
+    match days {
+        0..=59 => format!("{days} days"),
+        60..=729 => format!("{} months", days / 30),
+        _ => format!("{} years", days / 365),
+    }
+}
+
 struct F {
     safety: Safety,
     reclaimable: u64,
@@ -83,7 +92,9 @@ fn rule(cfg: &RuleConfig, i: &ProbeItem) -> Option<F> {
     use Safety::*;
     let path = i.path.clone().unwrap_or_default();
     let qp = shq(&path);
-    let age = age_days(cfg.now, i.mtime);
+    // Build folders are as old as the last work on their project.
+    let project = i.meta.get("project_active").and_then(|v| v.as_i64());
+    let age = age_days(cfg.now, i.mtime.max(project));
     let stale = age.is_some_and(|d| d >= cfg.stale_days);
     let size = i.size;
     match i.kind.as_str() {
@@ -210,6 +221,52 @@ fn rule(cfg: &RuleConfig, i: &ProbeItem) -> Option<F> {
             f(Review, size, format!("{} files in Downloads not changed for {days}+ days.", meta_u64(i, "count")), cmd(c))
         }
 
+        // Unused
+        "unused.file" => {
+            let days = meta_u64(i, "days");
+            let (safety, why) = match meta_str(i, "what") {
+                "image" => (Review, "A disk image. If it came from the internet, it can be downloaded again."),
+                "installer" => (Review, "An installer. It is not needed once the program is installed."),
+                "archive" => (Review, "An archive. Check whether you already unpacked it or still need it."),
+                "model" => (Review, "An AI model. It can usually be downloaded again."),
+                "video" => (Review, "A video. Keep it if it is your own; consider moving it to an external drive."),
+                "vm" => (Risky, "A virtual machine disk. It holds a whole system and everything saved in it."),
+                "data" => (Risky, "Data or a backup. It may be the only copy."),
+                _ => (Review, "Check what it is before deciding; moving it to an external drive is an option."),
+            };
+            f(safety, size, {
+                let known = i.meta.get("access_recorded").and_then(|v| v.as_bool()).unwrap_or(false);
+                if known { format!("Not opened or changed for about {}. {why}", long_time(days)) } else { format!("Not changed for about {}; this disk does not reliably record when files are opened. {why}", long_time(days)) }
+            }, cmd(if WIN { format!("Get-Item {qp} | Format-List Length,LastWriteTime,LastAccessTime") } else { format!("ls -lh {qp}") }))
+        }
+        "unused.project" => {
+            let extra = match meta_u64(i, "rebuildable") {
+                0 => String::new(),
+                r => format!(" Its build folders ({}) are listed separately.", human(r)),
+            };
+            let when = long_time(age.unwrap_or(0) as u64);
+            if i.meta.get("remote").and_then(|v| v.as_bool()).unwrap_or(false) {
+                f(Review, size, format!("No commits or edits for about {when}. It has a remote copy, but check that everything was pushed.{extra}"), cmd(format!("git -C {qp} status --short && git -C {qp} log --oneline --branches --not --remotes   # no output means everything is pushed")))
+            } else {
+                f(Risky, size, format!("No commits or edits for about {when}. It has no remote, so this may be the only copy: archive it rather than deleting it.{extra}"), cmd(format!("git -C {qp} status --short")))
+            }
+        }
+        "unused.duplicate" => {
+            let copies: Vec<&str> = i.meta.get("copies").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+            let keep = meta_str(i, "keep");
+            let c = copies.iter().map(|c| if WIN { format!("Remove-Item {}", shq(c)) } else { format!("rm {}", shq(c)) }).collect::<Vec<_>>().join("\n");
+            let n = if copies.len() == 1 { "An exact copy".to_string() } else { format!("{} exact copies", copies.len()) };
+            f(Review, size, format!("{n} of {keep}. The whole contents were compared (SHA-256). Make sure no program expects the file in both places."), cmd(c))
+        }
+        "unused.installer" => match meta_str(i, "installed") {
+            "" => f(Review, size, "An installer in Downloads. It is not needed once the program is installed.", cmd(if WIN { format!("Remove-Item {qp}") } else { format!("rm {qp}") })),
+            app => f(Safe, size, format!("The installer of a program that is already installed ({app})."), cmd(format!("rm {qp}"))),
+        },
+        "unused.app" => {
+            let when = long_time(age_days(cfg.now, i.atime).unwrap_or(0) as u64);
+            f(Review, size, format!("You have not opened {} for about {when}.", i.label), match meta_str(i, "command") { "" => cmd(format!("open -R {qp}   # then move it to the Trash")), c => cmd(c) })
+        }
+
         // Hidden
         "hidden.deleted_open" => f(Review, size, format!("{} still holds this deleted file open, so its space is not freed until the process restarts.", meta_str(i, "process")), cmd(format!("ls -l /proc/{}/fd | grep deleted   # then restart {}", meta_u64(i, "pid"), meta_str(i, "process")))),
         "hidden.reserved" => {
@@ -261,6 +318,13 @@ fn category_for(kind: &str) -> &'static str {
             "user.large_file" => "Large files",
             _ => "Old downloads",
         },
+        "unused" => match kind {
+            "unused.project" => "Unused projects",
+            "unused.duplicate" => "Duplicates",
+            "unused.installer" => "Installers",
+            "unused.app" => "Unused apps",
+            _ => "Unused files",
+        },
         "hidden" => "Hidden space",
         _ => "Other",
     }
@@ -288,13 +352,24 @@ pub fn evaluate(cfg: &RuleConfig, probes: &[ProbeReport]) -> Vec<Finding> {
             });
         }
     }
+    let single = |f: &Finding| matches!(f.rule.as_str(), "user.large_file" | "unused.file" | "unused.duplicate");
     // A large file inside a folder that already has a finding is not news.
     let folders: Vec<String> = out
         .iter()
-        .filter(|f| f.rule != "user.large_file" && crate::util::is_abs_path(&f.path))
+        .filter(|f| !single(f) && crate::util::is_abs_path(&f.path))
         .map(|f| format!("{}/", f.path.trim_end_matches('/')))
         .collect();
-    out.retain(|f| f.rule != "user.large_file" || !folders.iter().any(|d| f.path.starts_with(d.as_str())));
+    out.retain(|f| !single(f) || !folders.iter().any(|d| f.path.starts_with(d.as_str())));
+    // One file, one finding: the most specific reason wins.
+    let rank = |r: &str| ["unused.installer", "unused.duplicate", "unused.file", "user.large_file"].iter().position(|x| *x == r);
+    let mut best: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for f in &out {
+        if let Some(r) = rank(&f.rule) {
+            let b = best.entry(f.path.clone()).or_insert(r);
+            *b = (*b).min(r);
+        }
+    }
+    out.retain(|f| rank(&f.rule).is_none_or(|r| best.get(&f.path) == Some(&r)));
 
     out.sort_by(|a, b| {
         b.reclaimable
@@ -312,6 +387,28 @@ mod tests {
 
     fn probe(items: Vec<ProbeItem>) -> Vec<ProbeReport> {
         vec![ProbeReport { id: "t".into(), name: "t".into(), group: "t".into(), status: ProbeStatus::Ok, items, duration_ms: 0 }]
+    }
+
+    #[test]
+    fn unused_rules() {
+        let cfg = RuleConfig { now: 1_000 * DAY, ..Default::default() };
+        let mk = |kind: &str, path: &str, meta: &[(&str, serde_json::Value)]| ProbeItem {
+            kind: kind.into(), path: Some(path.into()), size: 900 * MB, reclaimable: 900 * MB, mtime: Some(100 * DAY),
+            meta: meta.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(), ..Default::default()
+        };
+        let v = evaluate(&cfg, &probe(vec![
+            mk("user.large_file", "/h/a.iso", &[]),
+            mk("unused.file", "/h/a.iso", &[("what", "image".into()), ("days", 900.into())]),
+            mk("unused.project", "/h/p", &[("remote", false.into())]),
+            mk("unused.file", "/h/p/data.csv", &[("what", "data".into()), ("days", 900.into())]),
+            mk("dev.node_modules", "/h/q/node_modules", &[("project_active", (999 * DAY).into())]),
+        ]));
+        let get = |r: &str, p: &str| v.iter().find(|f| f.rule == r && f.path == p);
+        assert!(get("user.large_file", "/h/a.iso").is_none(), "one finding per file");
+        assert_eq!(get("unused.file", "/h/a.iso").unwrap().safety, Safety::Review);
+        assert_eq!(get("unused.project", "/h/p").unwrap().safety, Safety::Risky, "no remote: maybe the only copy");
+        assert!(get("unused.file", "/h/p/data.csv").is_none(), "counted with its project");
+        assert_eq!(get("dev.node_modules", "/h/q/node_modules").unwrap().safety, Safety::Review, "the project is in use");
     }
 
     #[test]

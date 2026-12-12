@@ -30,14 +30,18 @@ fn main() -> anyhow::Result<()> {
     anyhow::ensure!(root.size == w.bytes, "root total {} != walk total {}", root.size, w.bytes);
 
     let walks = vec![w];
-    let ctx = Ctx::new(&mounts, &walks);
+    let mut ctx = Ctx::new(&mounts, &walks);
+    ctx.find_duplicates = true;
     let reports = probes::run_sync(&ctx, &cancel, |_, _| {});
     for r in &reports {
         println!("  probe {:<16} {:?} items={}", r.id, r.status, r.items.len());
+        if r.duration_ms > 300 {
+            println!("    took {} ms", r.duration_ms);
+        }
     }
     let findings = evaluate(&RuleConfig::default(), &reports);
     println!("{} findings", findings.len());
-    for f in findings.iter().take(10) {
+    for f in findings.iter().filter(|f| f.rule.starts_with("unused.")).take(12).chain(findings.iter().take(6)) {
         println!("  {:?} {} {} -> {:?}", f.safety, human(f.reclaimable), f.path, f.command);
     }
     Ok(())

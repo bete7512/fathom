@@ -12,6 +12,9 @@
   --review: #fbbf24;
   --risky: #f87171;
   --info: #94a3b8;
+  --c1: #338ced;
+  --c2: #e76624;
+  --c3: #00a888;
   --radius: 10px;
   --mono: ui-monospace, "JetBrains Mono", "Ubuntu Mono", "DejaVu Sans Mono", monospace;
   color-scheme: dark;
@@ -37,6 +40,9 @@
     --review: #b45309;
     --risky: #dc2626;
     --info: #64748b;
+    --c1: #257de0;
+    --c2: #f47230;
+    --c3: #00b894;
     color-scheme: light;
   }
 }

@@ -209,7 +209,8 @@ pub fn build_summary(snap: &Snapshot, dirs: &[DirRecord], cfg: &LlmConfig) -> Va
         .collect();
 
     let mut categories: Vec<Value> = Vec::new();
-    for p in &snap.probes {
+    // Unused files and apps show what a person opened and when: never sent.
+    for p in snap.probes.iter().filter(|p| p.group != "Unused") {
         let mut items: Vec<&ProbeItem> = p.items.iter().collect();
         items.sort_by_key(|x| std::cmp::Reverse(x.size));
         let total: u64 = p.items.iter().filter(|i| i.kind != "docker.total").map(|i| i.size).sum();
@@ -232,6 +233,7 @@ pub fn build_summary(snap: &Snapshot, dirs: &[DirRecord], cfg: &LlmConfig) -> Va
     let findings: Vec<Value> = snap
         .findings
         .iter()
+        .filter(|f| !f.rule.starts_with("unused."))
         .take(n * 3)
         .map(|f| json!({
             "category": f.category,

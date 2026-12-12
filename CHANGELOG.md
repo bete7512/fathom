@@ -6,15 +6,34 @@ All notable changes to Fathom are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Added
 
+- **Performance page:** live processor, memory, disk and network use, and which
+  programs, containers and virtual machines are behind it. It explains real
+  problems in plain words, lists open connections, and can keep a week of
+  history (off by default).
+- **Security page:** a read-only check for suspicious programs, startup entries
+  and files, open ports, and whether the system's own protection is on. It can
+  run ClamAV if you have it, and notify you about new alerts (off by default).
+- **Unused files:** scans now find large files and projects untouched for a year,
+  apps not opened for a long time, leftover installers and, if turned on,
+  duplicate files. None of this is included in the AI analysis.
+- Findings can be saved as a script with every command commented out.
 - AI analysis: OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek and xAI
   can be picked directly, next to Anthropic, Ollama and custom servers.
 - AI analysis: the model is now a dropdown. **Load models** fetches the current
   list from the provider, and any other model name can still be typed in.
 
+### Changed
+
+- Build folders count as stale only when their project has not been worked on
+  either.
+
 ### Fixed
 
+- System tools that print a lot of text can no longer make a scan wait.
 - Switching the AI provider no longer keeps the previous provider's base URL.
 - Claude models that don't support every request option, such as Haiku, now work.
 
@@ -59,6 +78,7 @@ First release.
 - Background scans while the app is open, and `fathom --scan-headless` for
   systemd, launchd or Task Scheduler.
 
-[Unreleased]: https://github.com/bete7512/fathom/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/bete7512/fathom/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bete7512/fathom/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/bete7512/fathom/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/bete7512/fathom/releases/tag/v0.1.0

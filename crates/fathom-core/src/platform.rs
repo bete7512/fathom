@@ -144,6 +144,21 @@ pub fn uid() -> Option<u32> {
 /// "linux", "macos" or "windows".
 pub const OS: &str = std::env::consts::OS;
 
+/// Kept only online by iCloud or OneDrive: reading it would download it.
+#[cfg(unix)]
+pub fn online_only(m: &std::fs::Metadata) -> bool {
+    // Tiny files can live inside the directory entry on some filesystems.
+    cfg!(target_os = "macos") && m.len() > 4096 && std::os::unix::fs::MetadataExt::blocks(m) == 0
+}
+
+#[cfg(windows)]
+pub fn online_only(m: &std::fs::Metadata) -> bool {
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    std::os::windows::fs::MetadataExt::file_attributes(m) & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

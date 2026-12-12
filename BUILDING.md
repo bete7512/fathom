@@ -77,7 +77,9 @@ docs/REQUIREMENTS.md   the original design and requirements
 ```sh
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo run -p fathom-core --example scan_smoke   # walks your home folder, read-only
+cargo run -p fathom-core --example scan_smoke      # walks your home folder, read-only
+cargo run -p fathom-core --example perf_smoke      # live readings in the terminal
+cargo run -p fathom-core --example security_smoke  # the security check in the terminal
 npm run check
 ```
 
@@ -91,20 +93,25 @@ npm run check
 | System probes | `probes/system.rs`: APT cache, old kernels, disabled snap revisions, unused Flatpak runtimes, journald, rotated logs (Linux), crash dumps (each OS); `probes/windows.rs`: Windows Update downloads, temp folders, Windows.old. `probes/mod.rs::run_sync` picks the probes for the OS |
 | Dev caches | `probes/dev.rs`: Go, Cargo, npm/yarn/pnpm, pip/uv, Maven/Gradle and more, plus `node_modules`, Rust `target/`, venvs and CACHEDIR.TAG folders found by the walk |
 | User space | `probes/user.rs`: Trash, thumbnails, browser caches, VM images, minikube/k3s, large files, old downloads |
+| Unused files | `probes/unused.rs`: stale large files, git projects, duplicates (size, then both ends, then SHA-256), installers, apps. Group "Unused" and rules `unused.*` are left out of the AI summary |
+| Live monitor | `perf/`: `mod.rs` takes readings (sysinfo, `/proc`), `apps.rs` groups processes into apps, `net.rs` finds connections and traffic per process (`ss`, `nettop`, `lsof`, `netstat`), `advice.rs` turns readings into advice. It runs only while the page is open or history is on |
+| Security check | `security/`: `processes.rs`, `startup.rs`, `files.rs`, `protection.rs` and `clamav.rs`. Passwords in command lines are masked before they are shown or stored |
+| Script export | `script.rs`: every line is a comment |
 | Hidden space | `probes/hidden.rs`: deleted-but-open files (`/proc/*/fd`), reserved blocks, swap files, ZFS/btrfs/Timeshift snapshots; `scan.rs` reconciles df against the walk per mount |
 | Snapshot store | `store.rs`: SQLite, one row set per scan, directory diff between scans, JSON export |
 | Rule engine | `rules.rs`: a deterministic table from probe item to finding, with safety level, explanation and suggested command (text only) |
 | LLM analyzer | `llm.rs`: builds a summary JSON from the saved snapshot (top N per category, totals, ages), with optional path redaction; providers are Anthropic, Ollama, and OpenAI-format APIs (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, custom), with names and suggested models in `src/lib/providers.ts`; no tools |
 | Root helper | `crates/fathom-helper`: `scan` and `facts` subcommands, JSON out, and stdin EOF cancels a scan |
 | App | `src-tauri/`: Tauri v2 commands and events; `capabilities/default.json` grants only `core:default` |
-| UI | `src/`: Svelte 5 views for Overview (df vs. found), Explore (treemap and table), Findings, History (diff), AI analysis and Settings |
+| UI | `src/`: Svelte 5 views for Overview (df vs. found), Explore (treemap and table), Findings, History (diff), Performance, Security, AI analysis and Settings |
 
 ## Read-only guarantees
 
 * No shell, fs or dialog plugin is installed, and the capability file grants only core IPC.
 * No command accepts a path to write or a program to run. The app writes only its own
   database (`~/.local/share/fathom/fathom.db`), its settings (`~/.config/fathom/settings.json`),
-  and JSON exports, which are new files created in Downloads and never overwrite anything.
+  and exports (JSON or a commented-out script), which are new files created in Downloads and never overwrite anything.
+* The notification plugin is called from Rust only; the page has no permission for it.
 * The helper runs under pkexec, rejects anything but real mount points, and prints JSON.
 * API keys are stored in the OS keyring (`keyring` crate: Secret Service, Keychain or
   Credential Manager), not in settings.

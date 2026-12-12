@@ -157,6 +157,7 @@ struct Shared<'a> {
     old: Mutex<(u64, u64, TopK<FileRecord>)>,
     kept: Mutex<Vec<DirRecord>>,
     artifacts: Mutex<Vec<ArtifactDir>>,
+    projects: Mutex<Vec<String>>,
     watched: Mutex<BTreeMap<String, DirStat>>,
     excluded: Mutex<Vec<String>>,
     skipped: Mutex<Vec<String>>,
@@ -284,6 +285,9 @@ impl Shared<'_> {
             let s = stat_of(&meta);
             let ft = meta.file_type();
             if ft.is_dir() {
+                if name == ".git" && !in_artifact {
+                    self.projects.lock().unwrap().push(path_str(&path));
+                }
                 if self.exclude.contains(&child) {
                     self.excluded.lock().unwrap().push(path_str(&child));
                 } else if s.dev != self.root_dev && !self.o.same_fs.contains(&s.dev) {
@@ -391,6 +395,7 @@ pub fn walk(
         old: Mutex::new((0, 0, TopK::new(20))),
         kept: Mutex::new(Vec::new()),
         artifacts: Mutex::new(Vec::new()),
+        projects: Mutex::new(Vec::new()),
         watched: Mutex::new(BTreeMap::new()),
         excluded: Mutex::new(Vec::new()),
         skipped: Mutex::new(Vec::new()),
@@ -454,6 +459,7 @@ pub fn walk(
         dirs_kept: sh.kept.into_inner().unwrap(),
         top_files: sh.top.into_inner().unwrap().into_sorted(),
         artifacts: sh.artifacts.into_inner().unwrap(),
+        projects: sh.projects.into_inner().unwrap(),
         watched: sh.watched.into_inner().unwrap(),
         old_files: opts.old_files_dir.as_ref().map(|d| OldFiles {
             dir: path_str(d),
@@ -466,6 +472,7 @@ pub fn walk(
         cancelled: sh.cancelled.load(Relaxed),
         elevated: false,
     };
+    res.projects.sort();
     res.artifacts.sort_by(|a, b| b.size.cmp(&a.size).then(a.path.cmp(&b.path)));
     res.dirs_kept.sort_by(|a, b| a.path.cmp(&b.path));
     res.excluded.sort();

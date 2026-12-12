@@ -112,6 +112,11 @@
     }
   }
 
+  async function clearHistory() {
+    await api.clearPerfHistory();
+    toast("Saved performance history deleted");
+  }
+
   async function storeKey() {
     if (!s || !keyInput.trim()) return;
     keyError = "";
@@ -153,6 +158,7 @@
         <label>Old downloads after (days)<input type="number" min="1" bind:value={s.old_days} /></label>
         <label>Build folders count as stale after (days)<input type="number" min="1" bind:value={s.stale_days} /></label>
         <label>Scans to keep in history<input type="number" min="2" bind:value={s.keep_scans} /></label>
+        <label>Files and projects count as unused after (months)<input type="number" min="1" bind:value={s.unused_months} /></label>
         <label>Background scan while the app is open
           <select bind:value={s.schedule_hours}>
             <option value={0}>Off</option>
@@ -162,6 +168,16 @@
           </select>
         </label>
       </div>
+      <label class="check"><input type="checkbox" bind:checked={s.find_duplicates} /> Look for duplicate files: compares the content of files over 10 MB in your home folder, which makes scans slower</label>
+    </section>
+
+    <section class="panel">
+      <h3>Performance and security</h3>
+      <label class="check"><input type="checkbox" bind:checked={s.perf_history} /> Keep a week of performance history while the app is open</label>
+      <p class="muted small indent">Two readings a minute: totals and the names of the biggest programs. Stored only on this computer and never part of an AI analysis.
+        <button class="ghost link" onclick={clearHistory}>Delete saved history</button></p>
+      <label class="check"><input type="checkbox" bind:checked={s.security_watch} /> Notify me about new security alerts while the app is open</label>
+      <p class="muted small indent">Every 15 minutes, looks at running programs and what starts by itself. It only tells you; it never stops or removes anything.</p>
     </section>
 
     <section class="panel">
@@ -293,6 +309,13 @@
     gap: 8px;
     align-items: center;
     margin-top: 10px;
+  }
+  .indent {
+    margin: 2px 0 0 22px;
+  }
+  .link {
+    color: var(--accent);
+    padding: 0 4px;
   }
   .off {
     opacity: 0.5;

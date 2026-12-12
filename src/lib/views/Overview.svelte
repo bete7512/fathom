@@ -18,7 +18,8 @@
     const m = new Map<string, number>();
     for (const p of snap.probes) {
       for (const i of p.items) {
-        if (skip.has(i.kind)) continue;
+        // Unused files are already counted where they belong.
+        if (skip.has(i.kind) || i.kind.startsWith("unused.")) continue;
         m.set(p.name, (m.get(p.name) ?? 0) + i.size);
       }
     }

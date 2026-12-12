@@ -5,7 +5,9 @@ use crate::model::*;
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use crate::perf::Point;
+use crate::security::{Alert, Confidence, Report, StartupItem};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub struct Store {
@@ -34,6 +36,14 @@ pub struct Analysis {
     pub provider: String,
     pub model: String,
     pub text: String,
+}
+
+/// One minute of computer use, kept only if the person turned history on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerfMinute {
+    pub point: Point,
+    /// The apps using most then: (name, percent of the machine, memory).
+    pub apps: Vec<(String, f32, u64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,7 +122,19 @@ impl Store {
                 provider TEXT NOT NULL,
                 model TEXT NOT NULL,
                 text TEXT NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS perf(
+                t INTEGER PRIMARY KEY,
+                point TEXT NOT NULL,
+                apps TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS security(
+                kind TEXT NOT NULL,
+                id TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                data TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(kind, id)
+             ) WITHOUT ROWID;",
         )?;
         Ok(Store { conn })
     }
@@ -317,6 +339,109 @@ impl Store {
         Ok(())
     }
 
+    // ------------------------------------------------- performance history
+
+    /// One minute of use. Older than a week is dropped.
+    pub fn save_perf(&self, m: &PerfMinute) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO perf(t, point, apps) VALUES (?1, ?2, ?3)",
+            params![m.point.t / 1000, serde_json::to_string(&m.point)?, serde_json::to_string(&m.apps)?],
+        )?;
+        self.conn.execute("DELETE FROM perf WHERE t < ?1", [m.point.t / 1000 - 7 * 86_400])?;
+        Ok(())
+    }
+
+    pub fn perf_since(&self, t: i64) -> Result<Vec<PerfMinute>> {
+        let mut st = self.conn.prepare("SELECT point, apps FROM perf WHERE t >= ?1 ORDER BY t")?;
+        let rows = st.query_map([t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows
+            .flatten()
+            .filter_map(|(p, a)| Some(PerfMinute { point: serde_json::from_str(&p).ok()?, apps: serde_json::from_str(&a).ok()? }))
+            .collect())
+    }
+
+    pub fn clear_perf(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM perf", [])?;
+        Ok(())
+    }
+
+    // ----------------------------------------------------------- security
+
+    fn ids(&self, kind: &str) -> Result<HashSet<String>> {
+        let mut st = self.conn.prepare("SELECT id FROM security WHERE kind=?1")?;
+        let rows = st.query_map([kind], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn mark<'a>(&self, kind: &str, ids: impl Iterator<Item = &'a str>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in ids {
+            tx.execute("INSERT OR IGNORE INTO security(kind, id, at) VALUES (?1, ?2, ?3)", params![kind, id, crate::util::now_unix()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Say what is new and what the person trusts, and remember the report.
+    pub fn save_security(&self, r: &mut Report) -> Result<()> {
+        // The first check has nothing to compare with, so nothing is "new" in it.
+        if self.ids("startup")?.is_empty() {
+            self.mark("startup", r.startup.iter().map(|s| s.id.as_str()))?;
+        }
+        self.mark("alert", r.alerts.iter().map(|a| a.id.as_str()))?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO security(kind, id, at, data) VALUES ('report', 'last', ?1, ?2)",
+            params![r.checked_at, serde_json::to_string(r)?],
+        )?;
+        self.annotate(r)
+    }
+
+    fn annotate(&self, r: &mut Report) -> Result<()> {
+        let (trusted, known) = (self.ids("trust")?, self.ids("startup")?);
+        for a in &mut r.alerts {
+            a.trusted = trusted.contains(&a.id);
+        }
+        for s in &mut r.startup {
+            s.new = !known.contains(&s.id);
+        }
+        Ok(())
+    }
+
+    /// The last security check, with today's trust decisions.
+    pub fn security(&self) -> Result<Option<Report>> {
+        let s: Option<String> = self.conn.query_row("SELECT data FROM security WHERE kind='report' AND id='last'", [], |r| r.get(0)).optional()?;
+        let Some(mut r) = s.and_then(|s| serde_json::from_str::<Report>(&s).ok()) else { return Ok(None) };
+        self.annotate(&mut r)?;
+        Ok(Some(r))
+    }
+
+    pub fn trust(&self, id: &str, on: bool) -> Result<()> {
+        if on {
+            return self.mark("trust", std::iter::once(id));
+        }
+        self.conn.execute("DELETE FROM security WHERE kind='trust' AND id=?1", [id])?;
+        Ok(())
+    }
+
+    /// The person has looked at the startup list: nothing in it is new any more.
+    pub fn startup_seen(&self, items: &[StartupItem]) -> Result<()> {
+        self.mark("startup", items.iter().map(|s| s.id.as_str()))
+    }
+
+    /// What the background watch has not told the person yet. Each is told once.
+    pub fn unannounced(&self, alerts: Vec<Alert>, startup: Vec<StartupItem>) -> Result<(Vec<Alert>, Vec<StartupItem>)> {
+        if self.ids("startup")?.is_empty() {
+            self.startup_seen(&startup)?;
+        }
+        let (told, trusted, known) = (self.ids("alert")?, self.ids("trust")?, self.ids("startup")?);
+        let alerts: Vec<Alert> = alerts.into_iter().filter(|a| a.confidence != Confidence::Low && !told.contains(&a.id) && !trusted.contains(&a.id)).collect();
+        let told_startup = self.ids("startup_told")?;
+        let startup: Vec<StartupItem> = startup.into_iter().filter(|s| !s.packaged && !known.contains(&s.id) && !told_startup.contains(&s.id)).collect();
+        self.mark("alert", alerts.iter().map(|a| a.id.as_str()))?;
+        self.mark("startup_told", startup.iter().map(|s| s.id.as_str()))?;
+        Ok((alerts, startup))
+    }
+
     /// Keep only the newest `keep` scans.
     pub fn prune(&self, keep: usize) -> Result<usize> {
         let n = self.conn.execute(
@@ -428,6 +553,47 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn perf_history_is_pruned() {
+        let st = Store::open_in_memory().unwrap();
+        let now = 2_000_000_000_000i64;
+        for t in [now - 8 * 86_400_000, now - 60_000, now] {
+            st.save_perf(&PerfMinute { point: Point { t, cpu: 5.0, ..Default::default() }, apps: vec![("Chrome".into(), 3.0, 9)] }).unwrap();
+        }
+        let v = st.perf_since(0).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[1].apps[0].0, "Chrome");
+    }
+
+    #[test]
+    fn security_baseline_and_trust() {
+        let st = Store::open_in_memory().unwrap();
+        let item = |id: &str| StartupItem { id: id.into(), ..Default::default() };
+        let alert = |id: &str| crate::security::alert(id.into(), Confidence::High, "t", "w");
+        let mut r = Report { checked_at: 1, duration_ms: 0, alerts: vec![alert("a")], startup: vec![item("s1")], listeners: vec![], protection: vec![], limits: vec![], processes: 1, clamav: false };
+        st.save_security(&mut r).unwrap();
+        assert!(!r.startup[0].new, "the first check is the baseline");
+        r.startup.push(item("s2"));
+        st.save_security(&mut r).unwrap();
+        assert!(r.startup[1].new);
+        st.startup_seen(&r.startup).unwrap();
+        st.trust("a", true).unwrap();
+        let back = st.security().unwrap().unwrap();
+        assert!(!back.startup[1].new && back.alerts[0].trusted);
+        st.trust("a", false).unwrap();
+        assert!(!st.security().unwrap().unwrap().alerts[0].trusted);
+
+        // The watch tells about each new thing once.
+        let (a, s) = st.unannounced(vec![alert("a"), alert("b")], vec![item("s1"), item("s3")]).unwrap();
+        assert_eq!((a.len(), s.len()), (1, 1));
+        let (a, s) = st.unannounced(vec![alert("b")], vec![item("s3")]).unwrap();
+        assert!(a.is_empty() && s.is_empty());
+        // ...but it still counts as new on the page until the person looks.
+        r.startup.push(item("s3"));
+        st.save_security(&mut r).unwrap();
+        assert!(r.startup[2].new);
+    }
 
     fn snap(sizes: &[(&str, u32, u64)]) -> Snapshot {
         Snapshot {

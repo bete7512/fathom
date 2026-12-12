@@ -1,6 +1,6 @@
 import { api, events, type Environment, type Progress, type ScanSummary, type Settings, type Snapshot } from "./api";
 
-export type View = "overview" | "explore" | "findings" | "history" | "ai" | "settings";
+export type View = "overview" | "explore" | "findings" | "history" | "performance" | "security" | "ai" | "settings";
 
 interface ScanProgress {
   root: string;
