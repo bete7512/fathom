@@ -17,7 +17,8 @@ const PATTERNS: &[(&str, &str, &str)] = &[
     ("test virus", r"X5O!P%@AP\[4\\PZX54\(P\^\)7CC\)7\}\$EICAR", "The harmless EICAR file, used to test virus scanners."),
 ];
 
-pub fn alerts(cancel: &AtomicBool) -> Vec<Alert> {
+/// What stands out, and whether every folder could be looked at in time.
+pub fn alerts(cancel: &AtomicBool) -> (Vec<Alert>, bool) {
     let mut out: Vec<Alert> = Vec::new();
     let mut look: Vec<PathBuf> = odd_folders();
     look.extend(dirs::download_dir());
@@ -25,8 +26,10 @@ pub fn alerts(cancel: &AtomicBool) -> Vec<Alert> {
         scan_folder(&d, 0, &mut 4000, cancel, &mut out);
     }
     #[cfg(target_os = "linux")]
-    out.extend(linux(cancel));
-    out
+    let complete = linux(cancel, &mut out);
+    #[cfg(not(target_os = "linux"))]
+    let complete = true;
+    (out, complete)
 }
 
 fn odd_folders() -> Vec<PathBuf> {
@@ -101,9 +104,9 @@ fn inspect(path: &str, name: &str, data: &[u8], depth: u32) -> Option<Alert> {
 }
 
 #[cfg(target_os = "linux")]
-fn linux(cancel: &AtomicBool) -> Vec<Alert> {
+fn linux(cancel: &AtomicBool, out: &mut Vec<Alert>) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let mut out = Vec::new();
+    use std::sync::Mutex;
 
     if let Ok(s) = std::fs::read_to_string("/etc/ld.so.preload") {
         if !s.trim().is_empty() {
@@ -112,19 +115,25 @@ fn linux(cancel: &AtomicBool) -> Vec<Alert> {
     }
 
     // Programs that always run as root (setuid) and come from no package.
-    let mut setuid = Vec::new();
-    let mut writable = Vec::new();
+    let setuid = Mutex::new(Vec::new());
+    let writable = Mutex::new(Vec::new());
+    // Folders with a lot of software can hold millions of files.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let stop = || cancel.load(Relaxed) || std::time::Instant::now() > until;
     for d in ["/usr/bin", "/usr/sbin", "/usr/lib", "/usr/libexec", "/usr/local", "/opt", "/etc", "/tmp", "/var/tmp", "/dev/shm"] {
         let system = d.starts_with("/usr/") || d == "/etc";
-        each_file(Path::new(d), 0, cancel, &mut |p, m| {
+        each_file(Path::new(d), 0, &stop, &|p, m| {
             if m.uid() == 0 && m.mode() & 0o4000 != 0 && m.mode() & 0o111 != 0 {
-                setuid.push(p.to_string());
+                setuid.lock().unwrap().push(p.to_string());
             }
             if system && m.uid() == 0 && m.mode() & 0o002 != 0 {
-                writable.push(p.to_string());
+                writable.lock().unwrap().push(p.to_string());
             }
         });
     }
+    let complete = !stop();
+    let (mut setuid, writable) = (setuid.into_inner().unwrap(), writable.into_inner().unwrap());
+    setuid.sort();
     let known = super::packaged(&setuid);
     for p in setuid.iter().filter(|p| !known.contains_key(*p)) {
         // Chromium's sandbox helper, unpacked by apps that install themselves.
@@ -140,37 +149,60 @@ fn linux(cancel: &AtomicBool) -> Vec<Alert> {
                 .remove(format!("sudo chmod u-s {}   # takes away the full rights, keeps the file", shq(p))),
         );
     }
-    for p in writable.iter().take(20) {
+    for (p, n) in by_folder(writable).iter().take(20) {
+        let name = p.rsplit('/').next().unwrap_or(p);
+        let what = if *n > 1 { format!("{n} files in {name}") } else { name.to_string() };
         out.push(
-            alert(format!("file.writable:{p}"), if p.starts_with("/usr/") || p.contains("cron") || p.contains("systemd") { High } else { Medium }, format!("Any user or program can change {}", p.rsplit('/').next().unwrap_or(p)), "System files should be writable only by the administrator. Otherwise, any program can change how the system behaves.")
-                .saw("File", p.clone())
+            alert(format!("file.writable:{p}"), if p.starts_with("/usr/") || p.contains("cron") || p.contains("systemd") { High } else { Medium }, format!("Any user or program can change {what}"), "System files should be writable only by the administrator. Otherwise, any program can change how the system behaves.")
+                .saw(if *n > 1 { "Folder" } else { "File" }, p.clone())
                 .inspect(format!("ls -l {}", shq(p)))
-                .remove(format!("sudo chmod o-w {}", shq(p))),
+                .remove(format!("sudo chmod {}o-w {}", if *n > 1 { "-R " } else { "" }, shq(p))),
         );
     }
-    out
+    complete
 }
 
+/// Calls `f` for every file under `dir`, in parallel, until `stop` says so.
 #[cfg(target_os = "linux")]
-fn each_file(dir: &Path, depth: u32, cancel: &AtomicBool, f: &mut dyn FnMut(&str, &std::fs::Metadata)) {
-    if depth > 8 || cancel.load(Relaxed) {
+fn each_file(dir: &Path, depth: u32, stop: &(dyn Fn() -> bool + Sync), f: &(dyn Fn(&str, &std::fs::Metadata) + Sync)) {
+    use rayon::prelude::*;
+    if depth > 8 || stop() {
         return;
     }
+    let mut dirs = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(t) = e.file_type() else { continue };
         if t.is_dir() {
-            each_file(&e.path(), depth + 1, cancel, f);
+            dirs.push(e.path());
         } else if t.is_file() {
             if let Ok(m) = e.metadata() {
                 f(&path_str(&e.path()), &m);
             }
         }
     }
+    dirs.par_iter().for_each(|d| each_file(d, depth + 1, stop, f));
+}
+
+/// One entry per folder once a folder has several, so that one loose folder is one alert.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn by_folder(mut paths: Vec<String>) -> Vec<(String, usize)> {
+    paths.sort();
+    let mut m: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for p in paths {
+        m.entry(p.rsplit_once('/').map_or("", |x| x.0).to_string()).or_default().push(p);
+    }
+    m.into_iter().flat_map(|(d, v)| if v.len() > 2 { vec![(d, v.len())] } else { v.into_iter().map(|p| (p, 1)).collect() }).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_by_folder() {
+        let v = ["/usr/x/a", "/usr/x/b", "/usr/x/c", "/usr/y/d"].map(String::from).to_vec();
+        assert_eq!(by_folder(v), [("/usr/x".to_string(), 3), ("/usr/y/d".to_string(), 1)]);
+    }
 
     #[test]
     fn known_patterns() {
