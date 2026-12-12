@@ -92,8 +92,8 @@ Get the installer for your system from the
   exported as JSON.
 - **Fast.** Scans about 5 million files in under a minute, using around 150 MB of memory.
 - **Optional AI summary.** Off by default. When turned on, it sends a summary of a scan
-  (sizes and paths, never file contents) to Anthropic, any OpenAI-compatible API, or a local
-  Ollama model. You can preview exactly what is sent and hide your home folder paths.
+  (sizes and paths, never file contents) to the model you pick: Claude, GPT, Gemini, Grok,
+  Mistral, DeepSeek, Groq, OpenRouter, any OpenAI-compatible API, or a local Ollama model. You can preview exactly what is sent and hide your home folder paths.
 
 | Explore | Findings |
 |---|---|

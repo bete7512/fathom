@@ -7,7 +7,7 @@
 mod elevated;
 mod settings;
 
-use fathom_core::llm::{self, Provider};
+use fathom_core::llm::{self, LlmConfig, Provider};
 use fathom_core::model::*;
 use fathom_core::mounts::real_mounts;
 use fathom_core::scan::{run_scan, select_roots, Elevated};
@@ -339,18 +339,10 @@ async fn get_environment() -> CmdResult<Environment> {
 
 const KEYRING_SERVICE: &str = "io.github.fathom";
 
-fn key_user(p: Provider) -> &'static str {
-    match p {
-        Provider::Anthropic => "anthropic",
-        Provider::OpenAiCompatible => "openai-compatible",
-        Provider::Ollama => "ollama",
-    }
-}
-
 #[tauri::command]
 async fn set_api_key(provider: Provider, key: String) -> CmdResult<()> {
     tokio::task::spawn_blocking(move || {
-        let e = keyring::Entry::new(KEYRING_SERVICE, key_user(provider)).map_err(err)?;
+        let e = keyring::Entry::new(KEYRING_SERVICE, provider.id()).map_err(err)?;
         e.set_password(key.trim()).map_err(err)
     })
     .await
@@ -360,7 +352,7 @@ async fn set_api_key(provider: Provider, key: String) -> CmdResult<()> {
 #[tauri::command]
 async fn delete_api_key(provider: Provider) -> CmdResult<()> {
     tokio::task::spawn_blocking(move || {
-        let e = keyring::Entry::new(KEYRING_SERVICE, key_user(provider)).map_err(err)?;
+        let e = keyring::Entry::new(KEYRING_SERVICE, provider.id()).map_err(err)?;
         match e.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(x) => Err(err(x)),
@@ -371,7 +363,7 @@ async fn delete_api_key(provider: Provider) -> CmdResult<()> {
 }
 
 fn read_key(provider: Provider) -> CmdResult<Option<String>> {
-    let e = keyring::Entry::new(KEYRING_SERVICE, key_user(provider)).map_err(err)?;
+    let e = keyring::Entry::new(KEYRING_SERVICE, provider.id()).map_err(err)?;
     match e.get_password() {
         Ok(k) => Ok(Some(k)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -382,6 +374,26 @@ fn read_key(provider: Provider) -> CmdResult<Option<String>> {
 #[tauri::command]
 async fn api_key_status(provider: Provider) -> CmdResult<bool> {
     tokio::task::spawn_blocking(move || read_key(provider).map(|k| k.is_some())).await.map_err(err)?
+}
+
+/// The stored key, or an error if this provider cannot work without one.
+async fn key_for(provider: Provider) -> CmdResult<Option<String>> {
+    if !provider.uses_key() {
+        return Ok(None);
+    }
+    let key = tokio::task::spawn_blocking(move || read_key(provider)).await.map_err(err)??;
+    if key.is_none() && provider.requires_key() {
+        return Err(format!("No API key is stored for {}. Add one in Settings.", provider.label()));
+    }
+    Ok(key)
+}
+
+/// Model ids for the dropdown in Settings. Sends the key, and nothing about the disk.
+#[tauri::command]
+async fn list_models(provider: Provider, base_url: String) -> CmdResult<Vec<String>> {
+    let key = key_for(provider).await?;
+    let cfg = LlmConfig { provider, base_url, ..Default::default() };
+    llm::list_models(&cfg, key.as_deref()).await.map_err(|e| format!("{e:#}"))
 }
 
 fn summary_for(state: &AppState, id: i64) -> CmdResult<(serde_json::Value, settings::LlmSettings)> {
@@ -406,20 +418,13 @@ async fn llm_analyze(state: State<'_, AppState>, id: i64) -> CmdResult<Analysis>
         return Err("LLM analysis is turned off. Enable it in Settings first.".into());
     }
     let provider = s.config.provider;
-    let key = if s.config.needs_key() {
-        tokio::task::spawn_blocking(move || read_key(provider)).await.map_err(err)??
-    } else {
-        None
-    };
-    if s.config.provider == Provider::Anthropic && key.is_none() {
-        return Err("No API key is stored for Anthropic. Add one in Settings.".into());
-    }
+    let key = key_for(provider).await?;
     let text = llm::analyze(&s.config, key.as_deref(), &summary).await.map_err(|e| format!("{e:#}"))?;
     state
         .store
         .lock()
         .unwrap()
-        .save_analysis(id, key_user(provider), &s.config.model, &text)
+        .save_analysis(id, provider.id(), &s.config.model, &text)
         .map_err(err)
 }
 
@@ -519,6 +524,7 @@ pub fn run() {
             set_api_key,
             delete_api_key,
             api_key_status,
+            list_models,
             llm_preview,
             llm_analyze,
             list_analyses,

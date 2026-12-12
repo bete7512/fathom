@@ -94,7 +94,7 @@ npm run check
 | Hidden space | `probes/hidden.rs`: deleted-but-open files (`/proc/*/fd`), reserved blocks, swap files, ZFS/btrfs/Timeshift snapshots; `scan.rs` reconciles df against the walk per mount |
 | Snapshot store | `store.rs`: SQLite, one row set per scan, directory diff between scans, JSON export |
 | Rule engine | `rules.rs`: a deterministic table from probe item to finding, with safety level, explanation and suggested command (text only) |
-| LLM analyzer | `llm.rs`: builds a summary JSON from the saved snapshot (top N per category, totals, ages), with optional path redaction; providers are Anthropic, any OpenAI-compatible API, or Ollama; no tools |
+| LLM analyzer | `llm.rs`: builds a summary JSON from the saved snapshot (top N per category, totals, ages), with optional path redaction; providers are Anthropic, Ollama, and OpenAI-format APIs (OpenAI, Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, custom), with names and suggested models in `src/lib/providers.ts`; no tools |
 | Root helper | `crates/fathom-helper`: `scan` and `facts` subcommands, JSON out, and stdin EOF cancels a scan |
 | App | `src-tauri/`: Tauri v2 commands and events; `capabilities/default.json` grants only `core:default` |
 | UI | `src/`: Svelte 5 views for Overview (df vs. found), Explore (treemap and table), Findings, History (diff), AI analysis and Settings |

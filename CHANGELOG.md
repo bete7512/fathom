@@ -6,6 +6,18 @@ All notable changes to Fathom are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- AI analysis: OpenAI, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek and xAI
+  can be picked directly, next to Anthropic, Ollama and custom servers.
+- AI analysis: the model is now a dropdown. **Load models** fetches the current
+  list from the provider, and any other model name can still be typed in.
+
+### Fixed
+
+- Switching the AI provider no longer keeps the previous provider's base URL.
+- Claude models that don't support every request option, such as Haiku, now work.
+
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

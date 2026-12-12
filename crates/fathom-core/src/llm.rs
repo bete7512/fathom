@@ -17,9 +17,72 @@ use std::time::Duration;
 pub enum Provider {
     #[default]
     Anthropic,
-    /// Any server speaking the OpenAI chat-completions format.
-    OpenAiCompatible,
+    OpenAi,
+    Gemini,
+    OpenRouter,
+    Groq,
+    Mistral,
+    DeepSeek,
+    Xai,
     Ollama,
+    /// Any other server speaking the OpenAI chat-completions format.
+    OpenAiCompatible,
+}
+
+impl Provider {
+    /// Stable id: the keyring account name, and the provider saved with each analysis.
+    pub fn id(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "anthropic",
+            Provider::OpenAi => "openai",
+            Provider::Gemini => "gemini",
+            Provider::OpenRouter => "openrouter",
+            Provider::Groq => "groq",
+            Provider::Mistral => "mistral",
+            Provider::DeepSeek => "deepseek",
+            Provider::Xai => "xai",
+            Provider::Ollama => "ollama",
+            Provider::OpenAiCompatible => "openai-compatible",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "Anthropic",
+            Provider::OpenAi => "OpenAI",
+            Provider::Gemini => "Google Gemini",
+            Provider::OpenRouter => "OpenRouter",
+            Provider::Groq => "Groq",
+            Provider::Mistral => "Mistral",
+            Provider::DeepSeek => "DeepSeek",
+            Provider::Xai => "xAI",
+            Provider::Ollama => "Ollama",
+            Provider::OpenAiCompatible => "The API",
+        }
+    }
+
+    fn default_base(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "https://api.anthropic.com",
+            Provider::OpenAi | Provider::OpenAiCompatible => "https://api.openai.com/v1",
+            Provider::Gemini => "https://generativelanguage.googleapis.com/v1beta/openai",
+            Provider::OpenRouter => "https://openrouter.ai/api/v1",
+            Provider::Groq => "https://api.groq.com/openai/v1",
+            Provider::Mistral => "https://api.mistral.ai/v1",
+            Provider::DeepSeek => "https://api.deepseek.com",
+            Provider::Xai => "https://api.x.ai/v1",
+            Provider::Ollama => "http://localhost:11434",
+        }
+    }
+
+    pub fn uses_key(self) -> bool {
+        self != Provider::Ollama
+    }
+
+    /// A custom server may work without a key; the named services never do.
+    pub fn requires_key(self) -> bool {
+        !matches!(self, Provider::Ollama | Provider::OpenAiCompatible)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -57,16 +120,23 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    fn base(&self) -> &str {
+        let base = self.base_url.trim().trim_end_matches('/');
+        if base.is_empty() { self.provider.default_base() } else { base }
+    }
     pub fn endpoint(&self) -> String {
-        let base = self.base_url.trim_end_matches('/');
         match self.provider {
-            Provider::Anthropic => format!("{}/v1/messages", if base.is_empty() { "https://api.anthropic.com" } else { base }),
-            Provider::OpenAiCompatible => format!("{}/chat/completions", if base.is_empty() { "https://api.openai.com/v1" } else { base }),
-            Provider::Ollama => format!("{}/api/chat", if base.is_empty() { "http://localhost:11434" } else { base }),
+            Provider::Anthropic => format!("{}/v1/messages", self.base()),
+            Provider::Ollama => format!("{}/api/chat", self.base()),
+            _ => format!("{}/chat/completions", self.base()),
         }
     }
-    pub fn needs_key(&self) -> bool {
-        self.provider != Provider::Ollama
+    pub fn models_endpoint(&self) -> String {
+        match self.provider {
+            Provider::Anthropic => format!("{}/v1/models?limit=1000", self.base()),
+            Provider::Ollama => format!("{}/api/tags", self.base()),
+            _ => format!("{}/models", self.base()),
+        }
     }
 }
 
@@ -219,90 +289,209 @@ anything that can lose data as such.\n\
 duplicates.\n\
 Do not invent paths or numbers that are not in the summary. If something is uncertain, say so.";
 
-fn client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().timeout(Duration::from_secs(300)).build()?)
+fn client(timeout_secs: u64) -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder().timeout(Duration::from_secs(timeout_secs)).build()?)
+}
+
+/// The message inside an error body. Gemini wraps its error object in an array.
+fn error_message(v: &Value) -> &str {
+    let v = v.get(0).unwrap_or(v);
+    v["error"]["message"]
+        .as_str()
+        .or_else(|| v["error"].as_str())
+        .or_else(|| v["message"].as_str())
+        .or_else(|| v["detail"].as_str())
+        .unwrap_or("unknown error")
+}
+
+/// Send the request and return the JSON body, or a readable error.
+async fn send(cfg: &LlmConfig, req: reqwest::RequestBuilder) -> Result<Value> {
+    let name = cfg.provider.label();
+    let resp = req.send().await.map_err(|e| {
+        if cfg.provider == Provider::Ollama {
+            anyhow!("Could not reach Ollama at {} ({e}). Is `ollama serve` running?", cfg.base())
+        } else {
+            anyhow!("Could not reach {name} at {} ({e})", cfg.base())
+        }
+    })?;
+    let status = resp.status();
+    let body = resp.text().await.map_err(|_| anyhow!("{name}'s reply was cut off or took too long. Try again."))?;
+    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    if !status.is_success() {
+        bail!("{name} error {status}: {}", error_message(&v));
+    }
+    if v.is_null() {
+        bail!("{name} did not reply with JSON. Check the base URL.");
+    }
+    Ok(v)
+}
+
+fn with_key(cfg: &LlmConfig, api_key: Option<&str>, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    match (cfg.provider, api_key.filter(|k| !k.is_empty())) {
+        (Provider::Anthropic, k) => {
+            let req = req.header("anthropic-version", "2026-10-21");
+            if let Some(k) = k { req.header("x-api-key", k) } else { req }
+        }
+        (Provider::Ollama, _) | (_, None) => req,
+        (_, Some(k)) => req.bearer_auth(k),
+    }
+}
+
+/// Models that cannot answer a text question, by the names providers give them.
+const NOT_CHAT: &[&str] = &[
+    "embed", "whisper", "tts", "dall-e", "image", "moderation", "audio", "realtime", "transcribe", "speech", "voice",
+    "sora", "veo", "imagen", "lyria", "nano-banana", "guard", "ocr", "rerank", "voxtral", "orpheus", "-live", ":batch",
+    "babbage", "davinci", "video", "robotics", "computer-use",
+];
+
+fn parse_models(provider: Provider, v: &Value) -> Vec<String> {
+    let (list, field) = if provider == Provider::Ollama { (&v["models"], "name") } else { (&v["data"], "id") };
+    let mut ids: Vec<String> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m[field].as_str())
+        .map(|id| id.strip_prefix("models/").unwrap_or(id).to_string())
+        .filter(|id| {
+            let id = id.to_lowercase();
+            !NOT_CHAT.iter().any(|w| id.contains(w))
+        })
+        .collect();
+    // Anthropic lists the newest first; the others have no useful order.
+    if provider != Provider::Anthropic {
+        ids.sort();
+    }
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    ids
+}
+
+/// Ask the provider which models it offers. Nothing about the scan is sent.
+pub async fn list_models(cfg: &LlmConfig, api_key: Option<&str>) -> Result<Vec<String>> {
+    let req = client(60)?.get(cfg.models_endpoint());
+    let v = send(cfg, with_key(cfg, api_key, req)).await?;
+    Ok(parse_models(cfg.provider, &v))
+}
+
+/// Options only some Claude models accept; the others reject them.
+fn anthropic_body(model: &str, user: &str) -> (Value, bool) {
+    let mut body = json!({
+        "model": model,
+        "max_tokens": 16000,
+        "system": SYSTEM_PROMPT,
+        "messages": [{"role": "user", "content": user}],
+    });
+    if !["claude-haiku-4", "claude-sonnet-4-5"].iter().any(|m| model.starts_with(m)) {
+        body["output_config"] = json!({"effort": "medium"});
+    }
+    let fallback = ["claude-opus-5", "claude-fable-5", "claude-sonnet-5-5"].iter().any(|m| model.starts_with(m));
+    if fallback {
+        body["fallbacks"] = json!("default");
+    }
+    (body, fallback)
 }
 
 /// Send the summary and return the model's text.
 pub async fn analyze(cfg: &LlmConfig, api_key: Option<&str>, summary: &Value) -> Result<String> {
+    if cfg.model.trim().is_empty() {
+        bail!("No model is selected. Choose one in Settings.");
+    }
     let user = format!(
         "Here is the disk scan summary as JSON:\n\n```json\n{}\n```",
         serde_json::to_string_pretty(summary)?
     );
-    let http = client()?;
-    match cfg.provider {
+    let req = with_key(cfg, api_key, client(300)?.post(cfg.endpoint()));
+    let text = match cfg.provider {
         Provider::Anthropic => {
-            let key = api_key.filter(|k| !k.is_empty()).ok_or_else(|| anyhow!("No Anthropic API key is stored"))?;
-            let body = json!({
-                "model": cfg.model,
-                "max_tokens": 16000,
-                "system": SYSTEM_PROMPT,
-                "messages": [{"role": "user", "content": user}],
-                "output_config": {"effort": "medium"},
-                "fallbacks": "default",
-            });
-            let resp = http
-                .post(cfg.endpoint())
-                .header("x-api-key", key)
-                .header("anthropic-version", "2026-10-21")
-                .header("anthropic-beta", "server-side-fallback-2026-07-01")
-                .json(&body)
-                .send()
-                .await?;
-            let status = resp.status();
-            let v: Value = resp.json().await?;
-            if !status.is_success() {
-                let msg = v["error"]["message"].as_str().unwrap_or("unknown error");
-                bail!("Anthropic API error {status}: {msg}");
-            }
+            let (body, fallback) = anthropic_body(&cfg.model, &user);
+            let req = if fallback { req.header("anthropic-beta", "server-side-fallback-2026-07-01") } else { req };
+            let v = send(cfg, req.json(&body)).await?;
             if v["stop_reason"] == "refusal" {
                 bail!("The model declined to answer this request.");
             }
-            let text: Vec<&str> = v["content"]
-                .as_array()
-                .map(|blocks| blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect())
-                .unwrap_or_default();
-            if text.is_empty() {
-                bail!("The response contained no text");
-            }
-            Ok(text.join("\n\n"))
+            let blocks = v["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let text: Vec<&str> = blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
+            text.join("\n\n")
         }
-        Provider::OpenAiCompatible => {
-            let body = json!({
-                "model": cfg.model,
-                "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}],
-            });
-            let mut req = http.post(cfg.endpoint()).json(&body);
-            if let Some(k) = api_key.filter(|k| !k.is_empty()) {
-                req = req.bearer_auth(k);
-            }
-            let resp = req.send().await?;
-            let status = resp.status();
-            let v: Value = resp.json().await?;
-            if !status.is_success() {
-                bail!("API error {status}: {}", v["error"]["message"].as_str().unwrap_or("unknown error"));
-            }
-            v["choices"][0]["message"]["content"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| anyhow!("The response contained no text"))
-        }
-        Provider::Ollama => {
+        provider => {
             let body = json!({
                 "model": cfg.model,
                 "stream": false,
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}],
             });
-            let resp = http.post(cfg.endpoint()).json(&body).send().await.map_err(|e| {
-                anyhow!("Could not reach Ollama at {} ({e}). Is `ollama serve` running?", cfg.endpoint())
-            })?;
-            let status = resp.status();
-            let v: Value = resp.json().await?;
-            if !status.is_success() {
-                bail!("Ollama error {status}: {}", v["error"].as_str().unwrap_or("unknown error"));
+            let v = send(cfg, req.json(&body)).await?;
+            let message = if provider == Provider::Ollama { &v["message"] } else { &v["choices"][0]["message"] };
+            let content = &message["content"];
+            // Some models (Mistral's reasoning ones) reply with a list of typed parts.
+            match content.as_array() {
+                Some(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(""),
+                None => content.as_str().unwrap_or_default().to_string(),
             }
-            v["message"]["content"].as_str().map(str::to_string).ok_or_else(|| anyhow!("The response contained no text"))
         }
+    };
+    if text.trim().is_empty() {
+        bail!("The response contained no text");
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    #[test]
+    fn saved_settings_names() {
+        // These names are in users' settings.json and in src/lib/providers.ts.
+        for (p, name) in [
+            (Provider::Anthropic, "anthropic"),
+            (Provider::OpenAi, "open_ai"),
+            (Provider::Gemini, "gemini"),
+            (Provider::OpenRouter, "open_router"),
+            (Provider::Groq, "groq"),
+            (Provider::Mistral, "mistral"),
+            (Provider::DeepSeek, "deep_seek"),
+            (Provider::Xai, "xai"),
+            (Provider::Ollama, "ollama"),
+            (Provider::OpenAiCompatible, "open_ai_compatible"),
+        ] {
+            assert_eq!(serde_json::to_value(p).unwrap(), name);
+        }
+    }
+
+    #[test]
+    fn endpoints() {
+        let mut cfg = LlmConfig { provider: Provider::Gemini, ..Default::default() };
+        assert_eq!(cfg.endpoint(), "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+        cfg.provider = Provider::OpenAiCompatible;
+        cfg.base_url = "http://localhost:1234/v1/".into();
+        assert_eq!(cfg.endpoint(), "http://localhost:1234/v1/chat/completions");
+        assert_eq!(cfg.models_endpoint(), "http://localhost:1234/v1/models");
+    }
+
+    #[test]
+    fn model_lists() {
+        let v = json!({"data": [{"id": "models/gemini-4-hydrogen"}, {"id": "models/gemini-embedding-001"}, {"id": "models/gemini-4-carbon"}]});
+        assert_eq!(parse_models(Provider::Gemini, &v), ["gemini-4-carbon", "gemini-4-hydrogen"]);
+        let v = json!({"models": [{"name": "llama3.1:latest"}]});
+        assert_eq!(parse_models(Provider::Ollama, &v), ["llama3.1:latest"]);
+        assert!(parse_models(Provider::OpenAi, &json!({})).is_empty());
+    }
+
+    #[test]
+    fn error_shapes() {
+        assert_eq!(error_message(&json!([{"error": {"message": "bad key"}}])), "bad key");
+        assert_eq!(error_message(&json!({"error": {"message": "bad key"}})), "bad key");
+        assert_eq!(error_message(&json!({"error": "no model"})), "no model");
+        assert_eq!(error_message(&Value::Null), "unknown error");
+    }
+
+    #[test]
+    fn claude_options_per_model() {
+        let (opus, fb) = anthropic_body("claude-opus-5-5", "x");
+        assert!(fb && opus["fallbacks"] == "default" && opus["output_config"]["effort"] == "medium");
+        let (haiku, fb) = anthropic_body("claude-haiku-5-5", "x");
+        assert!(!fb && haiku.get("fallbacks").is_none() && haiku.get("output_config").is_some());
+        assert!(anthropic_body("claude-haiku-4-5", "x").0.get("output_config").is_none());
     }
 }
 

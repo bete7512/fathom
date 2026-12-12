@@ -154,7 +154,17 @@ export interface Diff {
   categories: CategoryDelta[];
 }
 
-export type Provider = "anthropic" | "open_ai_compatible" | "ollama";
+export type Provider =
+  | "anthropic"
+  | "open_ai"
+  | "gemini"
+  | "open_router"
+  | "groq"
+  | "mistral"
+  | "deep_seek"
+  | "xai"
+  | "ollama"
+  | "open_ai_compatible";
 export type Redaction = "off" | "home" | "strict";
 
 export interface Settings {
@@ -218,6 +228,7 @@ export const api = {
   setApiKey: (provider: Provider, key: string) => invoke<void>("set_api_key", { provider, key }),
   deleteApiKey: (provider: Provider) => invoke<void>("delete_api_key", { provider }),
   apiKeyStatus: (provider: Provider) => invoke<boolean>("api_key_status", { provider }),
+  listModels: (provider: Provider, baseUrl: string) => invoke<string[]>("list_models", { provider, baseUrl }),
   llmPreview: (id: number) => invoke<string>("llm_preview", { id }),
   llmAnalyze: (id: number) => invoke<Analysis>("llm_analyze", { id }),
   analyses: (id: number) => invoke<Analysis[]>("list_analyses", { id }),

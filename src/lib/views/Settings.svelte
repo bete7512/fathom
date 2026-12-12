@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api, type Environment, type MountView, type Provider, type Settings } from "../api";
+  import { PROVIDERS, providerInfo } from "../providers";
   import { app, toast } from "../state.svelte";
   import { bytes, copyText } from "../format";
 
@@ -12,11 +13,19 @@
   let keyError = $state("");
   let saving = $state(false);
 
-  const DEFAULT_MODEL: Record<Provider, string> = {
-    anthropic: "claude-opus-5-5",
-    open_ai_compatible: "",
-    ollama: "llama3.1",
-  };
+  const OTHER = "__other__";
+  let info = $derived(s ? providerInfo(s.llm.provider) : PROVIDERS[0]);
+  /** Lists fetched from the providers, kept while this page is open. */
+  let fetched = $state<Partial<Record<Provider, string[]>>>({});
+  let loadingModels = $state(false);
+  let modelError = $state("");
+  let customModel = $state(false);
+  /** What was set for each provider, so switching back and forth loses nothing. */
+  const remembered: Partial<Record<Provider, { model: string; base_url: string }>> = {};
+
+  let models = $derived(fetched[info.value] ?? info.models);
+  // Keep a saved model visible even if the list does not have it.
+  let options = $derived(s?.llm.model && !models.includes(s.llm.model) ? [s.llm.model, ...models] : models);
 
   onMount(async () => {
     s = structuredClone($state.snapshot(app.settings)) ?? (await api.settings());
@@ -28,15 +37,54 @@
     if (!p) return;
     keyStored = null;
     keyError = "";
-    if (p === "ollama") return;
-    api.apiKeyStatus(p).then((v) => (keyStored = v)).catch((e) => (keyError = String(e)));
+    modelError = "";
+    keyInput = "";
+    if (p === "ollama") {
+      // Local, so it can be asked right away. Cloud providers are only contacted on a click.
+      if (untrack(() => s?.llm.enabled)) untrack(loadModels);
+      return;
+    }
+    api
+      .apiKeyStatus(p)
+      .then((v) => s?.llm.provider === p && (keyStored = v))
+      .catch((e) => s?.llm.provider === p && (keyError = String(e)));
   });
 
   function setProvider(p: Provider) {
     if (!s) return;
-    const wasDefault = Object.values(DEFAULT_MODEL).includes(s.llm.model) || !s.llm.model;
+    remembered[s.llm.provider] = { model: s.llm.model, base_url: s.llm.base_url };
+    // The base URL belongs to the old provider: keeping it would send the new key there.
+    const next = remembered[p] ?? { model: providerInfo(p).models[0] ?? "", base_url: "" };
+    s.llm.model = next.model;
+    s.llm.base_url = next.base_url;
+    customModel = false;
     s.llm.provider = p;
-    if (wasDefault) s.llm.model = DEFAULT_MODEL[p];
+  }
+
+  function pickModel(value: string) {
+    if (!s) return;
+    customModel = value === OTHER;
+    if (!customModel) s.llm.model = value;
+  }
+
+  async function loadModels() {
+    if (!s) return;
+    const p = s.llm.provider;
+    loadingModels = true;
+    modelError = "";
+    try {
+      const list = await api.listModels(p, s.llm.base_url);
+      if (!list.length) {
+        if (s.llm.provider === p) modelError = p === "ollama" ? "No models installed yet. Try: ollama pull llama3.1" : "The provider returned no models.";
+        return;
+      }
+      fetched[p] = list;
+      if (s.llm.provider === p && !s.llm.model) s.llm.model = list[0];
+    } catch (e) {
+      if (s.llm.provider === p) modelError = String(e);
+    } finally {
+      loadingModels = false;
+    }
   }
 
   function toggleRoot(mp: string, on: boolean) {
@@ -72,6 +120,7 @@
       keyInput = "";
       keyStored = true;
       toast("API key stored in the system keyring");
+      loadModels();
     } catch (e) {
       keyError = String(e);
     }
@@ -123,15 +172,27 @@
       <div class="grid" class:off={!s.llm.enabled}>
         <label>Provider
           <select value={s.llm.provider} onchange={(e) => setProvider((e.target as HTMLSelectElement).value as Provider)}>
-            <option value="anthropic">Anthropic API</option>
-            <option value="open_ai_compatible">OpenAI-compatible API</option>
-            <option value="ollama">Ollama (local, offline)</option>
+            {#each PROVIDERS as p}<option value={p.value}>{p.label}</option>{/each}
           </select>
         </label>
-        <label>Model<input bind:value={s.llm.model} placeholder="model id" /></label>
+        <div class="field">
+          <label for="llm-model">Model</label>
+          <div class="row">
+            <select id="llm-model" class="grow" value={customModel ? OTHER : s.llm.model} onchange={(e) => pickModel((e.target as HTMLSelectElement).value)}>
+              {#if !s.llm.model && !customModel}<option value="" disabled>Choose a model</option>{/if}
+              {#each options as m (m)}<option value={m}>{m}</option>{/each}
+              <option value={OTHER}>Other (type the name)…</option>
+            </select>
+            <button onclick={loadModels} disabled={loadingModels || (!!info.keyUrl && !keyStored)}
+              title={info.keyUrl && !keyStored ? "Store an API key first" : `Get the current model list from ${info.label}`}>
+              {loadingModels ? "Loading…" : "Load models"}
+            </button>
+          </div>
+          {#if customModel}<input bind:value={s.llm.model} placeholder="Exact model name" aria-label="Model name" />{/if}
+          {#if modelError}<div style="color: var(--risky)">{modelError}</div>{/if}
+        </div>
         <label>Base URL
-          <input bind:value={s.llm.base_url}
-            placeholder={s.llm.provider === "ollama" ? "http://localhost:11434" : s.llm.provider === "anthropic" ? "https://api.anthropic.com" : "https://api.example.com/v1"} />
+          <input bind:value={s.llm.base_url} placeholder={info.baseUrl} />
         </label>
         <label>Path privacy
           <select bind:value={s.llm.redaction}>
@@ -153,6 +214,7 @@
             <button onclick={storeKey} disabled={!keyInput.trim()}>Store key</button>
             {#if keyStored}<button class="danger" onclick={forgetKey}>Remove key</button>{/if}
           </div>
+          {#if info.keyUrl}<div class="muted small">Get a key at <code>{info.keyUrl}</code></div>{/if}
           {#if keyError}<div class="small" style="color: var(--risky)">{keyError}</div>{/if}
         </div>
       {:else}
@@ -214,12 +276,17 @@
     gap: 12px 18px;
     margin-top: 14px;
   }
-  .grid label {
+  .grid label,
+  .field {
     display: flex;
     flex-direction: column;
     gap: 4px;
     color: var(--muted);
     font-size: 12.5px;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
   }
   .check {
     display: flex;

@@ -2,6 +2,7 @@
   import { marked } from "marked";
   import DOMPurify from "dompurify";
   import { api, type Analysis } from "../api";
+  import { providerInfo, providerLabel } from "../providers";
   import { app } from "../state.svelte";
   import { dateTime } from "../format";
 
@@ -44,11 +45,6 @@
     return DOMPurify.sanitize(marked.parse(md, { async: false }) as string, { FORBID_TAGS: ["img", "style", "iframe"] });
   }
 
-  const PROVIDER: Record<string, string> = {
-    anthropic: "Anthropic API",
-    open_ai_compatible: "OpenAI-compatible API",
-    ollama: "Ollama (local)",
-  };
 </script>
 
 {#if !snap}
@@ -60,7 +56,7 @@
         <h3>AI analysis</h3>
         <span class="spacer"></span>
         {#if llm?.enabled}
-          <span class="muted small">{PROVIDER[llm.provider]} · <code>{llm.model}</code> · redaction: {llm.redaction}</span>
+          <span class="muted small">{providerInfo(llm.provider).label} · <code>{llm.model}</code> · redaction: {llm.redaction}</span>
         {/if}
       </div>
       <p class="muted">
@@ -85,7 +81,7 @@
     {#each history as a (a.id)}
       <div class="panel">
         <div class="row faint small">
-          <span>{dateTime(a.created_at)}</span><span>·</span><span>{PROVIDER[a.provider] ?? a.provider}</span><span>·</span><code>{a.model}</code>
+          <span>{dateTime(a.created_at)}</span><span>·</span><span>{providerLabel(a.provider)}</span><span>·</span><code>{a.model}</code>
         </div>
         <div class="md">{@html html(a.text)}</div>
       </div>
