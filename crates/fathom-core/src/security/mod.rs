@@ -192,7 +192,11 @@ pub fn check(cancel: &AtomicBool, step: &mut dyn FnMut(&str)) -> anyhow::Result<
     }
 
     step("Files in unusual places");
-    r.alerts.extend(files::alerts(cancel));
+    let (found, complete) = files::alerts(cancel);
+    r.alerts.extend(found);
+    if !complete {
+        r.limits.push("There is so much software installed that not every program folder could be looked at in time.".into());
+    }
     if stop() {
         anyhow::bail!("cancelled");
     }
@@ -305,7 +309,7 @@ fn parse_codesign(s: &str) -> String {
         return "unsigned (made on this computer)".into();
     }
     let who = s.lines().find_map(|l| l.strip_prefix("Authority=")).unwrap_or("signed");
-    if who == "Software Signing" { "Apple".into() } else { who.trim_start_matches("Developer ID Application: ").to_string() }
+    if matches!(who, "Software Signing" | "macOS Software Signing") { "Apple".into() } else { who.trim_start_matches("Developer ID Application: ").to_string() }
 }
 
 #[cfg(test)]
@@ -327,5 +331,6 @@ mod tests {
         assert_eq!(parse_codesign("x: code object is not signed at all"), "unsigned");
         assert_eq!(parse_codesign("Executable=/x\nAuthority=Developer ID Application: Slack Technologies (ABC)\nAuthority=Apple Root CA\n"), "Slack Technologies (ABC)");
         assert_eq!(parse_codesign("Authority=Software Signing\n"), "Apple");
+        assert_eq!(parse_codesign("Authority=macOS Software Signing\n"), "Apple");
     }
 }
