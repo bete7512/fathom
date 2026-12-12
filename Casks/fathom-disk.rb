@@ -6,9 +6,9 @@
 cask "fathom-disk" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.1.1"
-  sha256 arm:   "b3f1c0d1ea1dd95d26a5dbdc4c2d96d491c3e354ea8090f7a742b3e5358b1981",
-         intel: "e29eae833d1f56b68b23e6bd4127f0375459ec82bbd39ca1c1dd7cd74956a392"
+  version "0.2.0"
+  sha256 arm:   "3d287d1277c04b0c02db1f1721bcf35c1e3815b0cd0c86c41d9cbd685097937e",
+         intel: "a548d433614974e9fcc5b63faec819afb4ad09b3595b3f25487702cbddabff8c"
 
   url "https://github.com/bete7512/fathom/releases/download/v#{version}/Fathom_#{version}_#{arch}.dmg"
   name "Fathom"
