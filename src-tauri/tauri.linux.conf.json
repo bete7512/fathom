@@ -1,5 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "productName": "fathom-disk",
   "bundle": {
     "targets": [
       "deb",
@@ -14,7 +15,14 @@
         "files": {
           "/usr/lib/fathom/fathom-helper": "../target/release/fathom-helper",
           "/usr/share/polkit-1/actions/io.github.fathom.helper.policy": "../polkit/io.github.fathom.helper.policy"
-        }
+        },
+        "desktopTemplate": "fathom.desktop",
+        "conflicts": [
+          "fathom (<< 1.0)"
+        ],
+        "replaces": [
+          "fathom (<< 1.0)"
+        ]
       },
       "rpm": {
         "depends": [
@@ -23,7 +31,8 @@
         "files": {
           "/usr/lib/fathom/fathom-helper": "../target/release/fathom-helper",
           "/usr/share/polkit-1/actions/io.github.fathom.helper.policy": "../polkit/io.github.fathom.helper.policy"
-        }
+        },
+        "desktopTemplate": "fathom.desktop"
       }
     }
   }

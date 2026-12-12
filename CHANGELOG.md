@@ -6,6 +6,19 @@ All notable changes to Fathom are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-12
+
+### Fixed
+
+- Linux packages are now named `fathom-disk`. Ubuntu and Debian already ship an
+  unrelated `fathom` package (a chess tablebase tool) with a higher version, so
+  automatic updates replaced Fathom 0.1.0 with it. The app is still called
+  Fathom and still starts with `fathom`.
+- The Homebrew cask is now `bete7512/fathom/fathom-disk`, because Homebrew's own
+  `fathom` cask is an unrelated app that was installed instead. The install
+  steps now include `brew trust`, which Homebrew 6 needs for third-party taps.
+- The app menu entry can be found by searching for "disk", "space" or "storage".
+
 ## [0.1.0] - 2026-12-12
 
 First release.
@@ -34,5 +47,6 @@ First release.
 - Background scans while the app is open, and `fathom --scan-headless` for
   systemd, launchd or Task Scheduler.
 
-[Unreleased]: https://github.com/bete7512/fathom/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/bete7512/fathom/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/bete7512/fathom/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/bete7512/fathom/releases/tag/v0.1.0

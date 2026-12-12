@@ -18,9 +18,9 @@ console.log(`${section || "See CHANGELOG.md for what changed."}
 
 | OS | File |
 |---|---|
-| Ubuntu / Debian | \`Fathom_${v}_amd64.deb\` (or \`_arm64.deb\`): \`sudo apt install ./Fathom_${v}_amd64.deb\` |
-| Fedora / openSUSE | \`Fathom-${v}-1.x86_64.rpm\` (or \`.aarch64.rpm\`): \`sudo dnf install ./Fathom-${v}-1.x86_64.rpm\` |
-| Other Linux | \`Fathom_${v}_amd64.AppImage\`: \`chmod +x\` and run (no root scans) |
+| Ubuntu / Debian | \`fathom-disk_${v}_amd64.deb\` (or \`_arm64.deb\`): \`sudo apt install ./fathom-disk_${v}_amd64.deb\` |
+| Fedora / openSUSE | \`fathom-disk-${v}-1.x86_64.rpm\` (or \`.aarch64.rpm\`): \`sudo dnf install ./fathom-disk-${v}-1.x86_64.rpm\` |
+| Other Linux | \`fathom-disk_${v}_amd64.AppImage\`: \`chmod +x\` and run (no root scans) |
 | macOS (Apple Silicon) | \`Fathom_${v}_aarch64.dmg\` |
 | macOS (Intel) | \`Fathom_${v}_x64.dmg\` |
 | Windows | \`Fathom_${v}_x64-setup.exe\` (per-user) or \`Fathom_${v}_x64_en-US.msi\` |

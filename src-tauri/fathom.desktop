@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fathom
+GenericName=Disk Usage Analyzer
+Comment={{comment}}
+Categories=System;Utility;
+Keywords=disk;space;storage;usage;cleanup;analyzer;
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass={{exec}}
+Terminal=false

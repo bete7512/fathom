@@ -21,8 +21,11 @@ It only recommends. It never deletes anything, and it is built so that it can't.
 
 ```sh
 brew tap bete7512/fathom https://github.com/bete7512/fathom
-brew install --cask fathom
+brew trust --cask bete7512/fathom/fathom-disk
+brew install --cask bete7512/fathom/fathom-disk
 ```
+
+Use the full name as shown: Homebrew's own `fathom` is a different app.
 
 **Linux and macOS**
 

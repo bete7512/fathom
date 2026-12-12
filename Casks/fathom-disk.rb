@@ -1,7 +1,9 @@
 # Homebrew cask for Fathom. Updated by the release workflow; do not edit by hand.
+# Named fathom-disk because Homebrew's own "fathom" cask is an unrelated app.
 #   brew tap bete7512/fathom https://github.com/bete7512/fathom
-#   brew install --cask fathom
-cask "fathom" do
+#   brew trust --cask bete7512/fathom/fathom-disk
+#   brew install --cask bete7512/fathom/fathom-disk
+cask "fathom-disk" do
   arch arm: "aarch64", intel: "x64"
 
   version "0.1.0"
@@ -18,13 +20,15 @@ cask "fathom" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :big_sur"
+  # Both install Fathom.app.
+  conflicts_with cask: "fathom"
+  depends_on :macos
 
   app "Fathom.app"
 
   # Fathom is ad-hoc signed, not notarized yet.
-  postflight do
-    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Fathom.app"]
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Fathom.app"], must_succeed: false
   end
 
   zap trash: [

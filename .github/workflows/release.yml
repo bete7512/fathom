@@ -134,7 +134,7 @@ jobs:
           gh release edit "$TAG" --draft=false --notes-file notes.md --repo "$GITHUB_REPOSITORY"
 
   homebrew:
-    # Point the Homebrew cask (Casks/fathom.rb on main) at the new release.
+    # Point the Homebrew cask (Casks/fathom-disk.rb on main) at the new release.
     needs: [prepare, publish]
     if: needs.prepare.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Update Casks/fathom.rb
+      - name: Update Casks/fathom-disk.rb
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -151,6 +151,6 @@ jobs:
           if git diff --quiet -- Casks; then echo "Cask already up to date"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/fathom.rb
+          git add Casks/fathom-disk.rb
           git commit -m "Homebrew cask: Fathom ${TAG#v}"
           git push origin HEAD:main

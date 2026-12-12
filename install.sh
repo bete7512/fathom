@@ -49,11 +49,11 @@ case "$os" in
       *) die "unsupported CPU: $arch" ;;
     esac
     if command -v apt-get >/dev/null 2>&1; then
-      file="Fathom_${version}_${deb_arch}.deb"; kind=deb
+      file="fathom-disk_${version}_${deb_arch}.deb"; kind=deb
     elif command -v dnf >/dev/null 2>&1 || command -v zypper >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
-      file="Fathom-${version}-1.${rpm_arch}.rpm"; kind=rpm
+      file="fathom-disk-${version}-1.${rpm_arch}.rpm"; kind=rpm
     elif [ "$deb_arch" = amd64 ]; then
-      file="Fathom_${version}_amd64.AppImage"; kind=appimage
+      file="fathom-disk_${version}_amd64.AppImage"; kind=appimage
     else
       die "no package for this distribution on $arch; see https://github.com/$REPO/releases"
     fi
@@ -86,6 +86,8 @@ case "$kind" in
   deb) say "installing with apt (needs sudo)"; sudo_cmd apt-get install -y "$tmp/$file" ;;
   rpm)
     say "installing the rpm (needs sudo)"
+    # Fathom 0.1.0 was packaged as "fathom"; it owns the same files.
+    if [ "$(rpm -q --qf '%{VERSION}' fathom 2>/dev/null)" = 0.1.0 ]; then sudo_cmd rpm -e fathom; fi
     if command -v dnf >/dev/null 2>&1; then sudo_cmd dnf install -y "$tmp/$file"
     elif command -v zypper >/dev/null 2>&1; then sudo_cmd zypper --non-interactive install --allow-unsigned-rpm "$tmp/$file"
     else sudo_cmd yum install -y "$tmp/$file"; fi

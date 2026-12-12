@@ -32,7 +32,8 @@ npx tauri build                 # this OS's installers, in target/release/bundle
 On Linux this builds `.deb`, `.rpm` and AppImage (`src-tauri/tauri.linux.conf.json`) and
 also builds `fathom-helper` in release mode (`scripts/build-helper.mjs`). The `.deb` and
 `.rpm` install the app, the helper at `/usr/lib/fathom/fathom-helper`, and a polkit policy
-(`io.github.fathom.helper`), so the password prompt explains what it is for. On macOS it
+(`io.github.fathom.helper`), so the password prompt explains what it is for. The Linux packages are named
+`fathom-disk`, because Debian and Ubuntu already have an unrelated `fathom` package. On macOS it
 builds a `.app` and `.dmg`; on Windows an NSIS `.exe` and an `.msi`.
 
 ## Release
@@ -47,7 +48,7 @@ git commit -am "Release v0.2.0" && git tag v0.2.0 && git push origin main v0.2.0
 release if the tag and the app version differ; it then builds on Linux (x64, arm64), macOS
 (Apple Silicon, Intel) and Windows, uploads the installers and `SHA256SUMS.txt` to a draft
 release, publishes it with notes from `scripts/release-notes.mjs`, and updates the Homebrew
-cask (`Casks/fathom.rb`) on `main`. A tag with a suffix such as `v0.2.0-beta.1` becomes a
+cask (`Casks/fathom-disk.rb`) on `main`. A tag with a suffix such as `v0.2.0-beta.1` becomes a
 pre-release and leaves the cask alone. A failed build leaves the release as a draft. To rebuild an existing tag, run the workflow by hand with
 the tag as input.
 
@@ -65,7 +66,7 @@ crates/fathom-helper   the read-only root helper, run through pkexec (Linux)
 src-tauri              Tauri v2 app: commands, events, settings, keyring
 src                    Svelte 5 UI
 scripts                version bump, version check, release notes, helper build, cask update
-Casks/fathom.rb        Homebrew cask, updated by the release workflow
+Casks/fathom-disk.rb   Homebrew cask, updated by the release workflow
 install.sh, install.ps1  one-line installers
 .github/workflows      CI on Linux, macOS and Windows; release builds on tags
 docs/REQUIREMENTS.md   the original design and requirements
