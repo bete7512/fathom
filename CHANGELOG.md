@@ -6,6 +6,8 @@ All notable changes to Fathom are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Added
 
 - **Performance page:** live processor, memory, disk and network use, and which
@@ -76,6 +78,7 @@ First release.
 - Background scans while the app is open, and `fathom --scan-headless` for
   systemd, launchd or Task Scheduler.
 
-[Unreleased]: https://github.com/bete7512/fathom/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/bete7512/fathom/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bete7512/fathom/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/bete7512/fathom/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/bete7512/fathom/releases/tag/v0.1.0
